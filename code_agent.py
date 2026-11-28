@@ -1,5 +1,6 @@
 """Run Claude Code against the FreeLLMAPI gateway to do real coding work in a sandbox folder."""
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -7,6 +8,7 @@ from urllib.parse import urlparse
 
 import model_rotation
 
+GEMINI_PATTERN = re.compile(r"gemini|gemma", re.IGNORECASE)  # rejects Claude Code's tool schemas
 CODE_TIMEOUT_SECONDS = 600
 MAX_OUTPUT_CHARS = 6000
 MAX_TURNS = 20
@@ -28,7 +30,10 @@ def run_code_task(task: str, gateway_url: str, key: str, work_dir: Path) -> str:
     work_dir.mkdir(parents=True, exist_ok=True)
     parsed = urlparse(gateway_url)
     output = ""
-    for model in model_rotation.order(CODE_MODELS):
+    models = CODE_MODELS
+    if os.getenv("JARVIS_AUTO_MODELS", "1") != "0":
+        models = model_rotation.with_discovered(CODE_MODELS, gateway_url, key, exclude=GEMINI_PATTERN)
+    for model in model_rotation.order(models):
         env = {
             **os.environ,
             "ANTHROPIC_BASE_URL": f"{parsed.scheme}://{parsed.netloc}",

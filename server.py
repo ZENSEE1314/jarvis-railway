@@ -159,6 +159,8 @@ def call_freellm(messages: list, model: str = "", timeout: int = 60, image_b64: 
     candidates = [model or FREELLM_MODEL]
     if not model:
         candidates += [m for m in FREELLM_FALLBACK_MODELS if m not in candidates]
+        if os.getenv("JARVIS_AUTO_MODELS", "1") != "0":
+            candidates = model_rotation.with_discovered(candidates, FREELLM_URL, FREELLM_KEY)
     for name in model_rotation.order(candidates):
         reply, limited = call_freellm_once(messages, name, timeout, image_b64)
         if reply:
