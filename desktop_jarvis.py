@@ -399,7 +399,7 @@ class DesktopHandler(BaseHTTPRequestHandler):
 
             data = self.state.api.chat(text + memory_context)
             ai_text = data.get("response") or data.get("error") or ""
-            if not ai_text or "Both Ollama and Gemini are unavailable" in ai_text or "connectivity issues" in ai_text:
+            if not ai_text or "are unavailable" in ai_text or "connectivity issues" in ai_text:
                 matches = self.state.brain.search(text) or self.state.brain.recent(5)
                 if matches:
                     ai_text = "I am offline from the online model, but my local brain found:\n" + "\n".join(
