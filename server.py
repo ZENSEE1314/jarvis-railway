@@ -18,7 +18,7 @@ from pathlib import Path
 
 import uvicorn
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from dotenv import load_dotenv
@@ -26,6 +26,7 @@ from pydantic import BaseModel
 
 from jarvis_core import JarvisBrain
 import media_gen
+import code_agent
 
 load_dotenv()
 
@@ -343,6 +344,23 @@ async def api_chat(request: Request):
         None, chat, text, session, image
     )
     return {"response": response, "dashboard": brain.dashboard()}
+
+
+@app.post("/api/code")
+async def api_code(request: Request):
+    """Run a coding task with Claude Code. Always needs JARVIS_WORKER_TOKEN, never open."""
+    expected = os.getenv("JARVIS_WORKER_TOKEN", "").strip()
+    if not expected or request.headers.get("authorization", "") != f"Bearer {expected}":
+        return JSONResponse({"error": "Coding agent needs a valid worker token."}, status_code=401)
+    if not code_agent.code_agent_available():
+        return JSONResponse({"error": "Claude Code is not installed on this server."}, status_code=501)
+    task = (await request.json()).get("task", "").strip()
+    if not task:
+        return JSONResponse({"error": "No task"}, status_code=400)
+    work_dir = Path(os.getenv("JARVIS_WORK_DIR", "data/work")).expanduser()
+    output = await asyncio.get_event_loop().run_in_executor(
+        None, code_agent.run_code_task, task, FREELLM_URL, FREELLM_KEY, work_dir)
+    return {"response": output}
 
 
 @app.get("/api/dashboard")
