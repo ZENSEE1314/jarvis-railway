@@ -28,6 +28,7 @@ from pydantic import BaseModel
 from jarvis_core import JarvisBrain
 import media_gen
 import code_agent
+import project_sandbox
 
 load_dotenv()
 
@@ -395,6 +396,39 @@ async def api_code(request: Request):
     output = await asyncio.get_event_loop().run_in_executor(
         None, code_agent.run_code_task, task, FREELLM_URL, FREELLM_KEY, work_dir)
     return {"response": output}
+
+
+def worker_token_ok(request: Request) -> bool:
+    """Strict check for powerful endpoints: a worker token must be set and match."""
+    expected = os.getenv("JARVIS_WORKER_TOKEN", "").strip()
+    return bool(expected) and request.headers.get("authorization", "") == f"Bearer {expected}"
+
+
+@app.post("/api/project")
+async def api_project(request: Request):
+    """Start a sandboxed build: own folder, then auto commit + push to the projects repo."""
+    if not worker_token_ok(request):
+        return JSONResponse({"error": "Needs a valid worker token."}, status_code=401)
+    if not code_agent.code_agent_available():
+        return JSONResponse({"error": "Claude Code is not installed on this server."}, status_code=501)
+    data = await request.json()
+    task = data.get("task", "").strip()
+    if not task:
+        return JSONResponse({"error": "No task"}, status_code=400)
+    work_dir = Path(os.getenv("JARVIS_WORK_DIR", "data/work")).expanduser()
+    repo = Path(os.getenv("JARVIS_PROJECTS_DIR", str(work_dir / "jarvis-projects"))).expanduser()
+    remote = os.getenv("JARVIS_PROJECTS_REMOTE", "").strip()
+    job_id = project_sandbox.start_job(
+        task, data.get("name", ""), repo, remote,
+        lambda t, folder: code_agent.run_code_task(t, FREELLM_URL, FREELLM_KEY, folder))
+    return {"job": job_id}
+
+
+@app.get("/api/project/{job_id}")
+async def api_project_status(job_id: str, request: Request):
+    if not worker_token_ok(request):
+        return JSONResponse({"error": "Needs a valid worker token."}, status_code=401)
+    return project_sandbox.jobs.get(job_id, {"status": "unknown"})
 
 
 @app.get("/api/dashboard")
