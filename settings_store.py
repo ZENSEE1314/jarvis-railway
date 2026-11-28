@@ -1,0 +1,72 @@
+"""Settings entered on the web settings page, saved in the data folder (file mode 600). Environment variables are the fallback."""
+import json
+import os
+import threading
+from pathlib import Path
+
+# key -> (environment variable fallback, is secret)
+FIELDS = {
+    "whatsapp_owner": ("WHATSAPP_OWNER_NUMBER", False),
+    "whatsapp_token": ("WHATSAPP_TOKEN", True),
+    "whatsapp_phone_id": ("WHATSAPP_PHONE_NUMBER_ID", False),
+    "whatsapp_verify_token": ("WHATSAPP_VERIFY_TOKEN", True),
+    "whatsapp_app_secret": ("WHATSAPP_APP_SECRET", True),
+    "imap_host": ("JARVIS_IMAP_HOST", False),
+    "imap_port": ("JARVIS_IMAP_PORT", False),
+    "imap_user": ("JARVIS_IMAP_USER", False),
+    "imap_password": ("JARVIS_IMAP_PASSWORD", True),
+    "ics_url": ("JARVIS_ICS_URL", True),
+    "timezone": ("JARVIS_TIMEZONE", False),
+    "proactive": ("JARVIS_PROACTIVE", False),
+    "vault_remote": ("JARVIS_VAULT_REMOTE", False),
+}
+
+
+class Settings:
+    def __init__(self, path: Path):
+        self.path = Path(path)
+        self.lock = threading.Lock()
+
+    def _load(self) -> dict:
+        try:
+            return json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+
+    def get(self, key: str, default: str = "") -> str:
+        value = self._load().get(key)
+        if value in (None, ""):
+            value = os.getenv(FIELDS[key][0], "")
+        return str(value).strip() if value not in (None, "") else default
+
+    def update(self, values: dict) -> list[str]:
+        """Save known keys. An empty value for a secret keeps the old one; use clear:<key> style via explicit None to delete."""
+        changed = []
+        with self.lock:
+            data = self._load()
+            for key, value in values.items():
+                if key not in FIELDS:
+                    continue
+                if value is None:
+                    if data.pop(key, None) is not None:
+                        changed.append(key)
+                    continue
+                value = str(value).strip()
+                if value == "" and FIELDS[key][1]:
+                    continue
+                if data.get(key) != value:
+                    data[key] = value
+                    changed.append(key)
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(data, f, indent=2)
+        return changed
+
+    def public(self) -> dict:
+        """Settings for the web page: secrets are reported as set/not set, never returned."""
+        out = {}
+        for key, (_, secret) in FIELDS.items():
+            value = self.get(key)
+            out[key] = {"secret": True, "set": bool(value)} if secret else {"secret": False, "value": value}
+        return out

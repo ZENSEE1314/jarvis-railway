@@ -260,3 +260,34 @@ project in its own folder, then commits and pushes it to `JARVIS_PROJECTS_REMOTE
 (default in `env.example`: the private `ZENSEE1314/jarvis-projects` repo). Pushing uses the git
 credentials already set up on the PC, so run `git ls-remote <url>` once to check you're logged in.
 Folders containing `.env` files, keys or token-like strings are not uploaded.
+
+## Memory, WhatsApp, email and calendar
+
+**Memory vault.** Jarvis writes what happens as linked markdown notes in `JARVIS_VAULT_DIR`
+(`Conversations/` per day, `Projects/` per build, `Facts/` for "remember that ...", `Lessons.md` for
+failed builds). Open that folder in Obsidian to browse it. Before answering, Jarvis looks up related
+notes. Anything that looks like a key or token is replaced with `[redacted]` before it is written.
+Set a private git repo on the Settings page to back the vault up every 10 minutes. Put the vault on a
+Railway volume, or it is lost on redeploy.
+
+**Settings page.** Set `JARVIS_ADMIN_TOKEN` in Railway, then open `/settings`. Email, calendar, WhatsApp
+and backup details are entered there. Secrets are saved on the server (file mode 600, not encrypted) and
+are never sent back to the page.
+
+**Email and calendar are read-only.** Email uses IMAP with an app password and opens the inbox read-only.
+Calendar uses the private iCal link. Say "check my email" or "what's on my schedule today/tomorrow/this week".
+These replies are built directly and are not sent to an AI model.
+
+**WhatsApp** (Meta WhatsApp Cloud API):
+1. Create a Meta developer app with the WhatsApp product and note the phone number ID, a permanent access token and the app secret.
+2. Set the webhook to `https://<your-app>/webhook/whatsapp` with your verify token, and subscribe to `messages`.
+3. Enter those values and your own number on `/settings`, then press "Send test message".
+
+Only signed requests from Meta and only messages from your number are answered. WhatsApp only lets Jarvis
+message you freely within 24 hours of your last message to it; outside that window, proactive messages
+need an approved message template (not built yet).
+
+**Proactive updates.** When switched on, Jarvis checks every 5 minutes and WhatsApps you about new
+email and events starting in 10 to 25 minutes.
+
+Run the tests with `pip install httpx` then `python -m unittest tests.test_assistant`.

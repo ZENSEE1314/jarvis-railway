@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jarvis Settings</title>
+<style>
+  :root { --bg:#0b1220; --card:#121b2e; --line:#24324f; --text:#e6edf7; --muted:#8fa0bd; --accent:#35c2ff; --ok:#4ade80; --bad:#f87171; }
+  @media (prefers-color-scheme: light) { :root { --bg:#f3f6fb; --card:#fff; --line:#d5deee; --text:#14213d; --muted:#5b6b88; --accent:#0a7bbd; --ok:#15803d; --bad:#b91c1c; } }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:16px/1.5 system-ui,-apple-system,Segoe UI,sans-serif; }
+  main { max-width:680px; margin:0 auto; padding:24px 16px 64px; }
+  h1 { font-size:1.4rem; margin:0 0 4px; } p.sub { color:var(--muted); margin:0 0 20px; }
+  section { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; margin-bottom:16px; }
+  h2 { font-size:1.05rem; margin:0 0 4px; } .hint { color:var(--muted); font-size:.85rem; margin:0 0 12px; }
+  label { display:block; font-size:.85rem; color:var(--muted); margin:10px 0 4px; }
+  input { width:100%; padding:10px 12px; border-radius:8px; border:1px solid var(--line); background:transparent; color:var(--text); font:inherit; }
+  input:focus { outline:2px solid var(--accent); outline-offset:1px; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; margin-top:14px; align-items:center; }
+  button { padding:10px 16px; border-radius:8px; border:1px solid var(--accent); background:var(--accent); color:#04121f; font:inherit; font-weight:600; cursor:pointer; }
+  button.ghost { background:transparent; color:var(--accent); }
+  .status { font-size:.85rem; } .ok { color:var(--ok); } .bad { color:var(--bad); }
+  .toggle { display:flex; align-items:center; gap:10px; margin-top:12px; } .toggle input { width:auto; }
+  #msg { margin:12px 0; min-height:1.4em; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Jarvis settings</h1>
+  <p class="sub">Email and calendar are read-only. Passwords you save here are stored on the Jarvis server and never shown again.</p>
+
+  <section>
+    <h2>Admin token</h2>
+    <p class="hint">The value of <code>JARVIS_ADMIN_TOKEN</code> set on the server. It stays in this browser tab only.</p>
+    <input id="admin" type="password" autocomplete="off" placeholder="Admin token">
+    <div class="row"><button id="load">Unlock and load settings</button></div>
+    <div id="msg" class="status"></div>
+  </section>
+
+  <section>
+    <h2>Email (read-only)</h2>
+    <p class="hint">Use an app password, not your normal password (Gmail: Google account, Security, App passwords). Gmail host: imap.gmail.com.</p>
+    <label for="imap_host">IMAP host</label><input id="imap_host" data-key="imap_host" placeholder="imap.gmail.com">
+    <label for="imap_port">Port</label><input id="imap_port" data-key="imap_port" placeholder="993">
+    <label for="imap_user">Email address</label><input id="imap_user" data-key="imap_user" autocomplete="off">
+    <label for="imap_password">App password</label><input id="imap_password" data-key="imap_password" type="password" autocomplete="new-password">
+    <div class="row"><button class="ghost" data-test="email">Test email</button><span class="status" data-result="email"></span></div>
+  </section>
+
+  <section>
+    <h2>Calendar (read-only)</h2>
+    <p class="hint">Google Calendar: Settings, your calendar, Integrate calendar, "Secret address in iCal format". Anyone with that link can read the calendar, so keep it private.</p>
+    <label for="ics_url">Calendar link (.ics)</label><input id="ics_url" data-key="ics_url" type="password" autocomplete="off">
+    <label for="timezone">Your time zone</label><input id="timezone" data-key="timezone" placeholder="Asia/Kuala_Lumpur">
+    <div class="row"><button class="ghost" data-test="calendar">Test calendar</button><span class="status" data-result="calendar"></span></div>
+  </section>
+
+  <section>
+    <h2>WhatsApp</h2>
+    <p class="hint">Uses Meta's WhatsApp Cloud API. Webhook address to give Meta: <code id="hook"></code></p>
+    <label for="whatsapp_owner">Your WhatsApp number (digits with country code)</label><input id="whatsapp_owner" data-key="whatsapp_owner" placeholder="60123456789">
+    <label for="whatsapp_phone_id">Phone number ID</label><input id="whatsapp_phone_id" data-key="whatsapp_phone_id">
+    <label for="whatsapp_token">Access token</label><input id="whatsapp_token" data-key="whatsapp_token" type="password" autocomplete="off">
+    <label for="whatsapp_verify_token">Webhook verify token (make up any long random text)</label><input id="whatsapp_verify_token" data-key="whatsapp_verify_token" type="password" autocomplete="off">
+    <label for="whatsapp_app_secret">App secret</label><input id="whatsapp_app_secret" data-key="whatsapp_app_secret" type="password" autocomplete="off">
+    <div class="row"><button class="ghost" data-test="whatsapp">Send test message</button><span class="status" data-result="whatsapp"></span></div>
+  </section>
+
+  <section>
+    <h2>Proactive updates</h2>
+    <p class="hint">Jarvis checks every 5 minutes and WhatsApps you about new email and meetings starting soon. Needs email or calendar, plus WhatsApp.</p>
+    <div class="toggle"><input id="proactive" data-key="proactive" type="checkbox"><label for="proactive" style="margin:0">Message me about new email and upcoming events</label></div>
+  </section>
+
+  <section>
+    <h2>Memory backup</h2>
+    <p class="hint">Jarvis keeps its memory as linked notes you can open in Obsidian. Give a private git repo to back them up.</p>
+    <label for="vault_remote">Memory git repo URL</label><input id="vault_remote" data-key="vault_remote" placeholder="https://github.com/you/jarvis-memory.git">
+    <div class="row"><button class="ghost" data-test="memory">Back up now</button><span class="status" data-result="memory"></span></div>
+  </section>
+
+  <div class="row"><button id="save">Save settings</button></div>
+</main>
+<script>
+const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+$('#hook').textContent = location.origin + '/webhook/whatsapp';
+let loaded = false;
+const token = () => { try { return sessionStorage.getItem('adminToken') || ''; } catch (e) { return ''; } };
+function say(text, ok) { const m = $('#msg'); m.textContent = text; m.className = 'status ' + (ok ? 'ok' : 'bad'); }
+async function api(path, body) {
+  const res = await fetch(path, { method: body ? 'POST' : 'GET', headers: { 'Authorization': 'Bearer ' + token(), 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || ('Error ' + res.status));
+  return data;
+}
+async function load() {
+  try { sessionStorage.setItem('adminToken', $('#admin').value.trim()); } catch (e) {}
+  try {
+    const { settings } = await api('/api/settings');
+    $$('[data-key]').forEach(el => {
+      const s = settings[el.dataset.key]; if (!s) return;
+      if (el.type === 'checkbox') el.checked = ['1', 'true', 'on', 'yes'].includes((s.value || '').toLowerCase());
+      else if (s.secret) { el.value = ''; el.placeholder = s.set ? 'Saved. Type to replace.' : 'Not set'; }
+      else el.value = s.value || '';
+    });
+    loaded = true; say('Unlocked.', true);
+  } catch (e) { say(e.message, false); }
+}
+$('#load').onclick = load;
+$('#save').onclick = async () => {
+  if (!loaded) return say('Unlock first.', false);
+  const body = {};
+  $$('[data-key]').forEach(el => { body[el.dataset.key] = el.type === 'checkbox' ? (el.checked ? 'on' : 'off') : el.value; });
+  try { const r = await api('/api/settings', body); say(r.saved.length ? 'Saved: ' + r.saved.join(', ') : 'Nothing changed.', true); await load(); }
+  catch (e) { say(e.message, false); }
+};
+$$('[data-test]').forEach(btn => btn.onclick = async () => {
+  const out = document.querySelector('[data-result="' + btn.dataset.test + '"]');
+  if (!loaded) return say('Unlock first.', false);
+  out.textContent = 'Testing…'; out.className = 'status';
+  try { const r = await api('/api/settings/test', { what: btn.dataset.test }); out.textContent = r.detail; out.className = 'status ' + (r.ok ? 'ok' : 'bad'); }
+  catch (e) { out.textContent = e.message; out.className = 'status bad'; }
+});
+if (token()) { $('#admin').value = token(); load(); }
+</script>
+</body>
+</html>
