@@ -126,7 +126,7 @@ def call_freellm(messages: list, model: str = "", timeout: int = 60) -> str | No
 def call_freellm_uncensored_fallback(messages: list) -> str | None:
     """Main cloud model first; on a refusal, retry the cloud uncensored models. No local model."""
     reply = call_freellm(messages)
-    if reply and not looks_like_refusal(reply):
+    if not reply or not looks_like_refusal(reply):
         return reply
     for model in UNCENSORED_MODELS:
         alt = call_freellm(messages, model=model, timeout=UNCENSORED_TRY_TIMEOUT)
@@ -181,7 +181,7 @@ def call_gemini(messages: list, image_b64: str = "") -> str | None:
         }).encode("utf-8")
 
         req = urllib.request.Request(
-            f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key={GEMINI_KEY}",
+            f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={GEMINI_KEY}",
             data=body,
             headers={"Content-Type": "application/json"},
             method="POST",
