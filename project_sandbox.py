@@ -96,7 +96,8 @@ def run_project(task: str, name: str, repo: Path, remote: str,
 
 
 def start_job(task: str, name: str, repo: Path, remote: str,
-              runner: Callable[[str, Path], str]) -> str:
+              runner: Callable[[str, Path], str],
+              on_done: Callable[[dict], None] | None = None) -> str:
     """Run a project in the background and return a job id to poll."""
     job_id = uuid.uuid4().hex[:10]
     jobs[job_id] = {"status": "running"}
@@ -106,6 +107,11 @@ def start_job(task: str, name: str, repo: Path, remote: str,
             jobs[job_id] = {"status": "done", **run_project(task, name, repo, remote, runner)}
         except Exception as e:
             jobs[job_id] = {"status": "error", "error": str(e)[:300]}
+        if on_done:
+            try:
+                on_done({"task": task, **jobs[job_id]})
+            except Exception:
+                pass
 
     threading.Thread(target=work, daemon=True).start()
     return job_id
