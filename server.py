@@ -19,11 +19,13 @@ from pathlib import Path
 import uvicorn
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Request
 from fastapi.responses import HTMLResponse
+from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from dotenv import load_dotenv
 from pydantic import BaseModel
 
 from jarvis_core import JarvisBrain
+import media_gen
 
 load_dotenv()
 
@@ -42,6 +44,7 @@ USER_NAME = os.getenv("JARVIS_USER_NAME", "Sir")
 PORT = int(os.getenv("PORT", "7777"))
 DATA_DIR = os.getenv("JARVIS_DATA_DIR", "data")
 brain = JarvisBrain(DATA_DIR)
+MEDIA_DIR = Path(DATA_DIR) / "media"
 
 SYSTEM_PROMPT = f"""You are J.A.R.V.I.S., an advanced AI assistant like Iron Man's AI.
 You are witty, composed, polite with dry British humor. Address the user as "{USER_NAME}".
@@ -190,7 +193,23 @@ def call_gemini(messages: list, image_b64: str = "") -> str | None:
         return None
 
 
+def make_media(kind: str, prompt: str) -> str:
+    """Generate an image/video through FreeLLMAPI and return a reply pointing at the file."""
+    if not FREELLM_KEY:
+        return f"I need the FreeLLMAPI gateway configured to create a {kind}, Sir."
+    try:
+        make = media_gen.generate_image if kind == "image" else media_gen.generate_video
+        name = make(FREELLM_URL, FREELLM_KEY, prompt, MEDIA_DIR)
+        return f"Your {kind} is ready, Sir: /media/{name}"
+    except Exception as e:
+        log.error("Media generation error: %s", e)
+        return f"I couldn't create the {kind}, Sir. The generation service returned an error."
+
+
 def chat(text: str, session_id: str = "default", image_b64: str = "") -> str:
+    media = media_gen.match_media_intent(text)
+    if media:
+        return make_media(*media)
     history = get_history(session_id)
     memory = brain.remember(text, tags=["chat", session_id])
     task = brain.dispatch_from_text(text)
@@ -275,6 +294,8 @@ MOBILE_HTML = Path("mobile.html").read_text(encoding="utf-8") if Path("mobile.ht
 
 # ---- FastAPI App ----
 app = FastAPI(title="J.A.R.V.I.S.")
+MEDIA_DIR.mkdir(parents=True, exist_ok=True)
+app.mount("/media", StaticFiles(directory=str(MEDIA_DIR)), name="media")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
 
