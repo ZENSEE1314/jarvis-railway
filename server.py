@@ -12,6 +12,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import urllib.request
 import urllib.error
 from pathlib import Path
@@ -27,6 +28,7 @@ from pydantic import BaseModel
 from jarvis_core import JarvisBrain
 import media_gen
 import code_agent
+import project_sandbox
 
 load_dotenv()
 
@@ -84,6 +86,8 @@ def looks_like_refusal(text: str) -> bool:
 
 # ---- Conversation Memory ----
 conversations: dict[str, list] = {}  # session_id -> messages
+session_images: dict[str, str] = {}  # session_id -> last photo (base64), held for follow-up questions
+CLEAR_IMAGE_INTENT = re.compile(r"\b(forget|clear|remove|drop|ignore)\b.{0,20}\b(image|photo|picture|pic)\b", re.IGNORECASE)
 
 
 def get_history(session_id: str) -> list:
@@ -96,13 +100,33 @@ def get_history(session_id: str) -> list:
 
 
 # ---- LLM Calls ----
-def call_freellm(messages: list, model: str = "", timeout: int = 60) -> str | None:
+def with_image(messages: list, image_b64: str) -> list:
+    """Attach the image to the last user message as an OpenAI-style image_url part."""
+    if not image_b64:
+        return messages
+    out = [dict(m) for m in messages]
+    for msg in reversed(out):
+        if msg["role"] == "user":
+            msg["content"] = [
+                {"type": "text", "text": msg["content"]},
+                {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{image_b64}"}},
+            ]
+            break
+    return out
+
+
+def strip_reasoning(text: str) -> str:
+    """Drop <think> blocks some models leak into the reply."""
+    return re.sub(r"<think>.*?</think>", "", text or "", flags=re.DOTALL).strip()
+
+
+def call_freellm(messages: list, model: str = "", timeout: int = 60, image_b64: str = "") -> str | None:
     if not FREELLM_KEY:
         return None
     try:
         payload = json.dumps({
             "model": model or FREELLM_MODEL,
-            "messages": [{"role": "system", "content": SYSTEM_PROMPT}] + messages,
+            "messages": [{"role": "system", "content": SYSTEM_PROMPT}] + with_image(messages, image_b64),
             "temperature": 0.7,
             "max_tokens": 1024,
         }).encode("utf-8")
@@ -117,7 +141,7 @@ def call_freellm(messages: list, model: str = "", timeout: int = 60) -> str | No
         )
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             data = json.loads(resp.read().decode("utf-8"))
-            return (data["choices"][0]["message"]["content"] or "").strip() or None
+            return strip_reasoning(data["choices"][0]["message"]["content"]) or None
     except Exception as e:
         log.error("FreeLLM error: %s", e)
         return None
@@ -188,7 +212,8 @@ def call_gemini(messages: list, image_b64: str = "") -> str | None:
         )
         with urllib.request.urlopen(req, timeout=60) as resp:
             data = json.loads(resp.read().decode("utf-8"))
-            return data.get("candidates", [{}])[0].get("content", {}).get("parts", [{}])[0].get("text", "")
+            parts = data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
+            return "".join(p.get("text", "") for p in parts if not p.get("thought")).strip() or None
     except Exception as e:
         log.error("Gemini error: %s", e)
         return None
@@ -211,6 +236,13 @@ def chat(text: str, session_id: str = "default", image_b64: str = "") -> str:
     media = media_gen.match_media_intent(text)
     if media:
         return make_media(*media)
+    if CLEAR_IMAGE_INTENT.search(text):
+        session_images.pop(session_id, None)
+        return "Done, Sir. I've let go of that image."
+    if image_b64:
+        session_images[session_id] = image_b64
+    else:
+        image_b64 = session_images.get(session_id, "")
     history = get_history(session_id)
     memory = brain.remember(text, tags=["chat", session_id])
     task = brain.dispatch_from_text(text)
@@ -230,7 +262,10 @@ def chat(text: str, session_id: str = "default", image_b64: str = "") -> str:
     history.append({"role": "user", "content": text})
 
     # Cloud AI (with uncensored cloud fallback on refusal) -> Gemini -> Ollama last resort
-    response = call_freellm_uncensored_fallback(history)
+    if image_b64:
+        response = call_gemini(history, image_b64) or call_freellm(history, image_b64=image_b64)
+    else:
+        response = call_freellm_uncensored_fallback(history)
     if not response:
         response = call_gemini(history, image_b64)
     if not response:
@@ -361,6 +396,39 @@ async def api_code(request: Request):
     output = await asyncio.get_event_loop().run_in_executor(
         None, code_agent.run_code_task, task, FREELLM_URL, FREELLM_KEY, work_dir)
     return {"response": output}
+
+
+def worker_token_ok(request: Request) -> bool:
+    """Strict check for powerful endpoints: a worker token must be set and match."""
+    expected = os.getenv("JARVIS_WORKER_TOKEN", "").strip()
+    return bool(expected) and request.headers.get("authorization", "") == f"Bearer {expected}"
+
+
+@app.post("/api/project")
+async def api_project(request: Request):
+    """Start a sandboxed build: own folder, then auto commit + push to the projects repo."""
+    if not worker_token_ok(request):
+        return JSONResponse({"error": "Needs a valid worker token."}, status_code=401)
+    if not code_agent.code_agent_available():
+        return JSONResponse({"error": "Claude Code is not installed on this server."}, status_code=501)
+    data = await request.json()
+    task = data.get("task", "").strip()
+    if not task:
+        return JSONResponse({"error": "No task"}, status_code=400)
+    work_dir = Path(os.getenv("JARVIS_WORK_DIR", "data/work")).expanduser()
+    repo = Path(os.getenv("JARVIS_PROJECTS_DIR", str(work_dir / "jarvis-projects"))).expanduser()
+    remote = os.getenv("JARVIS_PROJECTS_REMOTE", "").strip()
+    job_id = project_sandbox.start_job(
+        task, data.get("name", ""), repo, remote,
+        lambda t, folder: code_agent.run_code_task(t, FREELLM_URL, FREELLM_KEY, folder))
+    return {"job": job_id}
+
+
+@app.get("/api/project/{job_id}")
+async def api_project_status(job_id: str, request: Request):
+    if not worker_token_ok(request):
+        return JSONResponse({"error": "Needs a valid worker token."}, status_code=401)
+    return project_sandbox.jobs.get(job_id, {"status": "unknown"})
 
 
 @app.get("/api/dashboard")
