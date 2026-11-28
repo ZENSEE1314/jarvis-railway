@@ -8,6 +8,8 @@ from urllib.parse import urlparse
 CODE_TIMEOUT_SECONDS = 600
 MAX_OUTPUT_CHARS = 6000
 MAX_TURNS = 20
+# NOTE: "auto" can route to Gemini, which rejects Claude Code's tool schemas; gpt-oss-120b accepts them.
+CODE_MODEL = os.getenv("JARVIS_CODE_MODEL", "gpt-oss-120b")
 
 
 def code_agent_available() -> bool:
@@ -22,7 +24,8 @@ def run_code_task(task: str, gateway_url: str, key: str, work_dir: Path) -> str:
         **os.environ,
         "ANTHROPIC_BASE_URL": f"{parsed.scheme}://{parsed.netloc}",
         "ANTHROPIC_AUTH_TOKEN": key,
-        "ANTHROPIC_MODEL": "auto",
+        "ANTHROPIC_MODEL": CODE_MODEL,
+        "ANTHROPIC_SMALL_FAST_MODEL": CODE_MODEL,
     }
     env.pop("ANTHROPIC_API_KEY", None)
     result = subprocess.run(
