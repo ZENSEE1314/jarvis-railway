@@ -4,7 +4,7 @@ import time
 
 COOLDOWN_SECONDS = 90
 RATE_LIMIT_PATTERN = re.compile(
-    r"\b429\b|rate.?limit|too many requests|quota|resource.?exhausted|overloaded|\b50[0-4]\b",
+    r"\b429\b|rate.?limit|too many requests|quota|budget|cooldown|resource.?exhausted|overloaded|\b50[0-4]\b",
     re.IGNORECASE,
 )
 _cooling_until: dict[str, float] = {}
@@ -35,6 +35,7 @@ import json
 import urllib.request
 
 DISCOVERY_TTL_SECONDS = 600
+MAX_DISCOVERED_EXTRAS = 8  # gateways list hundreds of models; most are tiny or niche
 NON_CHAT_PATTERN = re.compile(
     r"image|video|embed|whisper|tts|speech|audio|flux|sdxl|diffusion|dall|imagen|veo|sora|"
     r"moderation|rerank|ocr|guard|^auto",
@@ -69,4 +70,4 @@ def with_discovered(configured: list[str], gateway_url: str, key: str, exclude: 
     """Configured models first, then every other chat model the gateway offers."""
     extra = [m for m in discover_models(gateway_url, key)
              if m not in configured and not (exclude and exclude.search(m))]
-    return configured + extra
+    return configured + extra[:MAX_DISCOVERED_EXTRAS]
