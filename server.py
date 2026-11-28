@@ -34,6 +34,10 @@ log = logging.getLogger("jarvis")
 OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434")
 OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "qwen2.5:0.5b")
 GEMINI_KEY = os.getenv("GEMINI_API_KEY", "")
+# FreeLLMAPI gateway (https://github.com/tashfeenahmed/freellmapi) or any OpenAI-compatible endpoint
+FREELLM_URL = os.getenv("FREELLM_URL", "http://localhost:3001/v1").rstrip("/")
+FREELLM_KEY = os.getenv("FREELLM_API_KEY", "")
+FREELLM_MODEL = os.getenv("FREELLM_MODEL", "auto")
 USER_NAME = os.getenv("JARVIS_USER_NAME", "Sir")
 PORT = int(os.getenv("PORT", "7777"))
 DATA_DIR = os.getenv("JARVIS_DATA_DIR", "data")
@@ -61,6 +65,33 @@ def get_history(session_id: str) -> list:
 
 
 # ---- LLM Calls ----
+def call_freellm(messages: list) -> str | None:
+    if not FREELLM_KEY:
+        return None
+    try:
+        payload = json.dumps({
+            "model": FREELLM_MODEL,
+            "messages": [{"role": "system", "content": SYSTEM_PROMPT}] + messages,
+            "temperature": 0.7,
+            "max_tokens": 1024,
+        }).encode("utf-8")
+        req = urllib.request.Request(
+            f"{FREELLM_URL}/chat/completions",
+            data=payload,
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {FREELLM_KEY}",
+            },
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            return (data["choices"][0]["message"]["content"] or "").strip() or None
+    except Exception as e:
+        log.error("FreeLLM error: %s", e)
+        return None
+
+
 def call_ollama(messages: list) -> str | None:
     try:
         payload = json.dumps({
@@ -139,8 +170,10 @@ def chat(text: str, session_id: str = "default", image_b64: str = "") -> str:
         })
     history.append({"role": "user", "content": text})
 
-    # Try Ollama first, then Gemini
-    response = call_ollama(history)
+    # Try free LLM first, then Ollama, then Gemini
+    response = call_freellm(history)
+    if not response:
+        response = call_ollama(history)
     if not response:
         response = call_gemini(history, image_b64)
     if not response:
@@ -150,7 +183,7 @@ def chat(text: str, session_id: str = "default", image_b64: str = "") -> str:
                 f"Task {task['id']} is pending while the model connection is unavailable."
             )
         else:
-            response = "I'm experiencing connectivity issues, Sir. Both Ollama and Gemini are unavailable."
+            response = "I'm experiencing connectivity issues, Sir. All models (FreeLLM, Ollama, Gemini) are unavailable."
 
     history.append({"role": "assistant", "content": response})
     brain.remember(response, tags=["assistant", session_id])
@@ -228,6 +261,7 @@ async def health():
         "status": "online",
         "name": "JARVIS",
         "ollama": "connected" if ollama_ok else "unavailable",
+        "freellm": "configured" if FREELLM_KEY else "not configured",
         "gemini": "configured" if GEMINI_KEY else "not configured",
         "model": OLLAMA_MODEL,
         "agents": len(brain.agents()),
