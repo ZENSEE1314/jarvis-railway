@@ -67,10 +67,16 @@ const input = document.getElementById('input');
 let dashboard = null, lastReply = '', wakeOn = false, conversationActive = false, wakeRecognition = null, wakeRestart = null, wakePaused = false, ignoreUntil = 0;
 const endPhrases = /^(no|no thanks|nothing else|that's all|that is all|done|stop|sleep|go sleep|stand down|bye|goodbye)$/i;
 
+function embedMedia(html){
+  return html.replace(/\/media\/((?:img|vid)_[a-f0-9]+\.(?:jpg|mp4))/g, (path, file) => file.endsWith('.mp4')
+    ? '<br><video src="'+path+'" controls style="max-width:100%"></video>'
+    : '<br><a href="'+path+'" target="_blank"><img src="'+path+'" style="max-width:100%;border-radius:8px"></a>');
+}
+
 function addMsg(role, text){
   const div = document.createElement('div');
   div.className = 'msg ' + role;
-  div.innerHTML = role === 'jarvis' ? '<div class="tag">J.A.R.V.I.S.</div>' + esc(text) : esc(text);
+  div.innerHTML = role === 'jarvis' ? '<div class="tag">J.A.R.V.I.S.</div>' + embedMedia(esc(text)) : esc(text);
   chat.appendChild(div); chat.scrollTop = chat.scrollHeight;
   if(role === 'jarvis') lastReply = text;
 }
@@ -100,7 +106,7 @@ async function sendText(text){
     if(conversationActive && !data.error){
       reply += '\n\nAnything else you want me to add or do? Say "no" when finished.';
     }
-    thinking.innerHTML = '<div class="tag">J.A.R.V.I.S.</div>' + esc(reply);
+    thinking.innerHTML = '<div class="tag">J.A.R.V.I.S.</div>' + embedMedia(esc(reply));
     lastReply = reply;
     await speakText(reply);
     await loadDashboard();

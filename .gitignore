@@ -6,3 +6,7 @@ data/
 build/
 dist/
 *.spec
+
+.worker-token
+server.log
+server.err
