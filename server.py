@@ -232,7 +232,46 @@ def make_media(kind: str, prompt: str) -> str:
         return f"I couldn't create the {kind}, Sir. The generation service returned an error."
 
 
+BUILD_INTENT = re.compile(r"^\s*(?:jarvis[,\s]+)?build me\s+(.+)$", re.IGNORECASE | re.DOTALL)
+BUILD_STATUS_INTENT = re.compile(r"^\s*(?:jarvis[,\s]+)?build status\s*$", re.IGNORECASE)
+last_build_job: dict[str, str] = {}
+
+
+def handle_build_command(text: str, session_id: str) -> str | None:
+    """'build me ...' starts a sandboxed Claude Code build; 'build status' reports on it. Opt-in, PC only."""
+    start = BUILD_INTENT.match(text)
+    status = BUILD_STATUS_INTENT.match(text)
+    if not start and not status:
+        return None
+    if os.getenv("JARVIS_CHAT_BUILD", "").strip() != "1":
+        return "Chat builds are switched off, Sir. Set JARVIS_CHAT_BUILD=1 on the PC to enable them."
+    if not code_agent.code_agent_available():
+        return "Claude Code isn't installed on this server, Sir. Builds only run on your PC."
+    if status:
+        job_id = last_build_job.get(session_id)
+        job = project_sandbox.jobs.get(job_id) if job_id else None
+        if not job:
+            return "I have no build running for this session, Sir."
+        if job["status"] == "running":
+            return "Still building, Sir."
+        if job["status"] == "error":
+            return f"The build failed, Sir: {job.get('error', 'unknown error')}"
+        return (f"Build done, Sir. Project {job['project']} with {len(job['files'])} files. "
+                f"{job['git']}")
+    work_dir = Path(os.getenv("JARVIS_WORK_DIR", "data/work")).expanduser()
+    repo = Path(os.getenv("JARVIS_PROJECTS_DIR", str(work_dir / "jarvis-projects"))).expanduser()
+    remote = os.getenv("JARVIS_PROJECTS_REMOTE", "").strip()
+    task = start.group(1).strip()
+    last_build_job[session_id] = project_sandbox.start_job(
+        task, "", repo, remote,
+        lambda t, folder: code_agent.run_code_task(t, FREELLM_URL, FREELLM_KEY, folder))
+    return "On it, Sir. The build is running in its own project folder. Say 'build status' to check."
+
+
 def chat(text: str, session_id: str = "default", image_b64: str = "") -> str:
+    build_reply = handle_build_command(text, session_id)
+    if build_reply:
+        return build_reply
     media = media_gen.match_media_intent(text)
     if media:
         return make_media(*media)
