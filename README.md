@@ -252,3 +252,11 @@ same local environment variable before running the PC worker.
 ## MCP And Accounts
 
 The app stores connector status and notes, not raw passwords. Real account control should be added through secure MCP servers, OAuth, scoped API tokens, or Railway secrets. Add connectors through `/api/mcp/connectors`, then wire the corresponding MCP tool server behind the agent that needs it.
+
+## Builds and git
+
+`build me <something>` in chat (PC only, needs Claude Code and `JARVIS_CHAT_BUILD=1`) builds the
+project in its own folder, then commits and pushes it to `JARVIS_PROJECTS_REMOTE`
+(default in `env.example`: the private `ZENSEE1314/jarvis-projects` repo). Pushing uses the git
+credentials already set up on the PC, so run `git ls-remote <url>` once to check you're logged in.
+Folders containing `.env` files, keys or token-like strings are not uploaded.
