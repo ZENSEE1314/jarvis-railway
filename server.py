@@ -12,6 +12,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import urllib.request
 import urllib.error
 from pathlib import Path
@@ -96,13 +97,33 @@ def get_history(session_id: str) -> list:
 
 
 # ---- LLM Calls ----
-def call_freellm(messages: list, model: str = "", timeout: int = 60) -> str | None:
+def with_image(messages: list, image_b64: str) -> list:
+    """Attach the image to the last user message as an OpenAI-style image_url part."""
+    if not image_b64:
+        return messages
+    out = [dict(m) for m in messages]
+    for msg in reversed(out):
+        if msg["role"] == "user":
+            msg["content"] = [
+                {"type": "text", "text": msg["content"]},
+                {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{image_b64}"}},
+            ]
+            break
+    return out
+
+
+def strip_reasoning(text: str) -> str:
+    """Drop <think> blocks some models leak into the reply."""
+    return re.sub(r"<think>.*?</think>", "", text or "", flags=re.DOTALL).strip()
+
+
+def call_freellm(messages: list, model: str = "", timeout: int = 60, image_b64: str = "") -> str | None:
     if not FREELLM_KEY:
         return None
     try:
         payload = json.dumps({
             "model": model or FREELLM_MODEL,
-            "messages": [{"role": "system", "content": SYSTEM_PROMPT}] + messages,
+            "messages": [{"role": "system", "content": SYSTEM_PROMPT}] + with_image(messages, image_b64),
             "temperature": 0.7,
             "max_tokens": 1024,
         }).encode("utf-8")
@@ -117,7 +138,7 @@ def call_freellm(messages: list, model: str = "", timeout: int = 60) -> str | No
         )
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             data = json.loads(resp.read().decode("utf-8"))
-            return (data["choices"][0]["message"]["content"] or "").strip() or None
+            return strip_reasoning(data["choices"][0]["message"]["content"]) or None
     except Exception as e:
         log.error("FreeLLM error: %s", e)
         return None
@@ -188,7 +209,8 @@ def call_gemini(messages: list, image_b64: str = "") -> str | None:
         )
         with urllib.request.urlopen(req, timeout=60) as resp:
             data = json.loads(resp.read().decode("utf-8"))
-            return data.get("candidates", [{}])[0].get("content", {}).get("parts", [{}])[0].get("text", "")
+            parts = data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
+            return "".join(p.get("text", "") for p in parts if not p.get("thought")).strip() or None
     except Exception as e:
         log.error("Gemini error: %s", e)
         return None
@@ -230,7 +252,10 @@ def chat(text: str, session_id: str = "default", image_b64: str = "") -> str:
     history.append({"role": "user", "content": text})
 
     # Cloud AI (with uncensored cloud fallback on refusal) -> Gemini -> Ollama last resort
-    response = call_freellm_uncensored_fallback(history)
+    if image_b64:
+        response = call_gemini(history, image_b64) or call_freellm(history, image_b64=image_b64)
+    else:
+        response = call_freellm_uncensored_fallback(history)
     if not response:
         response = call_gemini(history, image_b64)
     if not response:
