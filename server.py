@@ -85,6 +85,8 @@ def looks_like_refusal(text: str) -> bool:
 
 # ---- Conversation Memory ----
 conversations: dict[str, list] = {}  # session_id -> messages
+session_images: dict[str, str] = {}  # session_id -> last photo (base64), held for follow-up questions
+CLEAR_IMAGE_INTENT = re.compile(r"\b(forget|clear|remove|drop|ignore)\b.{0,20}\b(image|photo|picture|pic)\b", re.IGNORECASE)
 
 
 def get_history(session_id: str) -> list:
@@ -233,6 +235,13 @@ def chat(text: str, session_id: str = "default", image_b64: str = "") -> str:
     media = media_gen.match_media_intent(text)
     if media:
         return make_media(*media)
+    if CLEAR_IMAGE_INTENT.search(text):
+        session_images.pop(session_id, None)
+        return "Done, Sir. I've let go of that image."
+    if image_b64:
+        session_images[session_id] = image_b64
+    else:
+        image_b64 = session_images.get(session_id, "")
     history = get_history(session_id)
     memory = brain.remember(text, tags=["chat", session_id])
     task = brain.dispatch_from_text(text)
