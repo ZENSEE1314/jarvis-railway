@@ -27,6 +27,7 @@ from pydantic import BaseModel
 
 from jarvis_core import JarvisBrain
 import media_gen
+import model_rotation
 import code_agent
 import project_sandbox
 
@@ -43,6 +44,8 @@ GEMINI_KEY = os.getenv("GEMINI_API_KEY", "")
 FREELLM_URL = os.getenv("FREELLM_URL", "http://localhost:3001/v1").rstrip("/")
 FREELLM_KEY = os.getenv("FREELLM_API_KEY", "")
 FREELLM_MODEL = os.getenv("FREELLM_MODEL", "auto")
+# Extra models tried in order when the main one is rate limited or down.
+FREELLM_FALLBACK_MODELS = model_rotation.parse_models(os.getenv("FREELLM_FALLBACK_MODELS", ""), [])
 USER_NAME = os.getenv("JARVIS_USER_NAME", "Sir")
 PORT = int(os.getenv("PORT", "7777"))
 DATA_DIR = os.getenv("JARVIS_DATA_DIR", "data")
@@ -120,12 +123,11 @@ def strip_reasoning(text: str) -> str:
     return re.sub(r"<think>.*?</think>", "", text or "", flags=re.DOTALL).strip()
 
 
-def call_freellm(messages: list, model: str = "", timeout: int = 60, image_b64: str = "") -> str | None:
-    if not FREELLM_KEY:
-        return None
+def call_freellm_once(messages: list, model: str, timeout: int, image_b64: str) -> tuple[str | None, bool]:
+    """One request to one model. Returns (reply, rate_limited)."""
     try:
         payload = json.dumps({
-            "model": model or FREELLM_MODEL,
+            "model": model,
             "messages": [{"role": "system", "content": SYSTEM_PROMPT}] + with_image(messages, image_b64),
             "temperature": 0.7,
             "max_tokens": 1024,
@@ -141,10 +143,30 @@ def call_freellm(messages: list, model: str = "", timeout: int = 60, image_b64: 
         )
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             data = json.loads(resp.read().decode("utf-8"))
-            return strip_reasoning(data["choices"][0]["message"]["content"]) or None
+            return strip_reasoning(data["choices"][0]["message"]["content"]) or None, False
+    except urllib.error.HTTPError as e:
+        log.error("FreeLLM error (%s): HTTP %s", model, e.code)
+        return None, e.code == 429 or e.code >= 500
     except Exception as e:
-        log.error("FreeLLM error: %s", e)
+        log.error("FreeLLM error (%s): %s", model, e)
+        return None, model_rotation.is_rate_limited(str(e))
+
+
+def call_freellm(messages: list, model: str = "", timeout: int = 60, image_b64: str = "") -> str | None:
+    """Try the requested model, then the fallback models; skip ones that were just rate limited."""
+    if not FREELLM_KEY:
         return None
+    candidates = [model or FREELLM_MODEL]
+    if not model:
+        candidates += [m for m in FREELLM_FALLBACK_MODELS if m not in candidates]
+    for name in model_rotation.order(candidates):
+        reply, limited = call_freellm_once(messages, name, timeout, image_b64)
+        if reply:
+            return reply
+        if limited:
+            model_rotation.mark_limited(name)
+            log.warning("Model %s is rate limited, switching to the next one", name)
+    return None
 
 
 def call_freellm_uncensored_fallback(messages: list) -> str | None:
