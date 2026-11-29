@@ -56,7 +56,16 @@
   </section>
 
   <section>
-    <h2>WhatsApp</h2>
+    <h2>WhatsApp: scan a QR code</h2>
+    <p class="hint">Link your phone like WhatsApp Web: open WhatsApp on your phone, Settings, Linked devices, Link a device, then scan the code. After that, message <b>yourself</b> (the "Message yourself" chat) to give Jarvis commands, and Jarvis answers there. Photos work too.</p>
+    <p class="hint"><b>Please know:</b> this is an unofficial method. WhatsApp can restrict or ban numbers that use unofficial tools, so a spare number is safest. Jarvis only reads your own "Message yourself" chat and never other people's messages. Without a Railway Volume you have to scan again after every deploy.</p>
+    <div id="waBox" class="status" style="margin:12px 0;min-height:1.4em"></div>
+    <div id="waQr" style="display:none;background:#fff;padding:10px;border-radius:10px;width:fit-content;margin:8px 0"><img id="waQrImg" alt="WhatsApp QR code" width="240" height="240"></div>
+    <div class="row"><button id="waStart">Link WhatsApp</button><button id="waStop" class="ghost">Unlink</button></div>
+  </section>
+
+  <section>
+    <h2>WhatsApp: official Meta API (advanced)</h2>
     <p class="hint">Uses Meta's WhatsApp Cloud API. Webhook address to give Meta: <code id="hook"></code></p>
     <label for="whatsapp_owner">Your WhatsApp number (digits with country code)</label><input id="whatsapp_owner" data-key="whatsapp_owner" placeholder="60123456789">
     <label for="whatsapp_phone_id">Phone number ID</label><input id="whatsapp_phone_id" data-key="whatsapp_phone_id">
@@ -141,6 +150,30 @@ $$('[data-test]').forEach(btn => btn.onclick = async () => {
   try { await saveAll(); const r = await api('/api/settings/test', { what: btn.dataset.test }); out.textContent = r.detail; out.className = 'status ' + (r.ok ? 'ok' : 'bad'); }
   catch (e) { out.textContent = e.message; out.className = 'status bad'; }
 });
+// ---- WhatsApp QR link ----
+let waTimer = null;
+function waRender(s) {
+  const box = $('#waBox'), qr = $('#waQr');
+  const names = { off: 'Not linked.', starting: 'Starting...', qr: 'Scan the code with your phone.', connected: s.detail, closed: s.detail || 'Stopped.', unavailable: s.unavailable || s.detail };
+  box.textContent = names[s.state] || s.detail;
+  box.className = 'status ' + (s.state === 'connected' ? 'ok' : (s.state === 'unavailable' || s.state === 'closed') ? 'bad' : '');
+  if (s.state === 'qr' && s.qr) { $('#waQrImg').src = s.qr; qr.style.display = 'block'; } else { qr.style.display = 'none'; }
+  clearTimeout(waTimer);
+  if (s.state === 'starting' || s.state === 'qr') waTimer = setTimeout(waPoll, 2500);
+}
+async function waPoll() { try { waRender(await api('/api/whatsapp/link')); } catch (e) { $('#waBox').textContent = e.message; $('#waBox').className = 'status bad'; } }
+$('#waStart').onclick = async () => {
+  if (!loaded) return say('Unlock first.', false);
+  try { waRender(await api('/api/whatsapp/link/start', {})); } catch (e) { say(e.message, false); }
+};
+$('#waStop').onclick = async () => {
+  if (!loaded) return say('Unlock first.', false);
+  if (!confirm('Unlink WhatsApp from Jarvis? You can link again with a new QR code.')) return;
+  try { waRender(await api('/api/whatsapp/link/stop', { unlink: true })); } catch (e) { say(e.message, false); }
+};
+const origLoad = load;
+load = async function () { await origLoad(); if (loaded) waPoll(); };
+$('#load').onclick = load;
 if (token()) { $('#admin').value = token(); load(); }
 </script>
 </body>

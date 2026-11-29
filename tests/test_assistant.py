@@ -84,7 +84,12 @@ class WebTests(unittest.TestCase):
         server.settings.update({"whatsapp_owner": "+60 12-345 6789", "whatsapp_app_secret": "appsecret",
                                 "whatsapp_verify_token": "verify-me"})
         cls.sent = []
+        cls.original_send = server.send_owner_message
         server.send_owner_message = lambda text: cls.sent.append(text) or True
+
+    @classmethod
+    def tearDownClass(cls):
+        server.send_owner_message = cls.original_send
 
     def sign(self, body: bytes) -> dict:
         sig = hmac.new(b"appsecret", body, hashlib.sha256).hexdigest()

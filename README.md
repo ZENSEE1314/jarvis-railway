@@ -325,3 +325,17 @@ Google Drive and Docs are not supported.
 
 Tests: `python -m unittest tests.test_assistant tests.test_engine` (needs `pip install httpx`).
 
+## WhatsApp by QR code
+
+On `/settings`, press **Link WhatsApp**, then on your phone open WhatsApp, Settings, Linked devices, Link a
+device, and scan the code. After that, message yourself (the "Message yourself" chat) to command Jarvis; it
+answers there. Photos work too, and proactive updates arrive in the same chat.
+
+- Jarvis reads only your own "Message yourself" chat, never other people's or groups' messages, and only
+  sends replies there.
+- It is **unofficial** (the WhatsApp Web protocol through the Baileys library). WhatsApp can restrict or ban
+  numbers that use unofficial tools, so a spare number is safest.
+- The link is kept in `data/wa_auth`. Without a persistent volume you scan again after each deploy.
+- It needs Node.js. The Docker image includes it (`whatsapp_bridge/`, packages installed from the lockfile).
+- The official Meta API route (below it on the Settings page) still works and is ban-safe.
+

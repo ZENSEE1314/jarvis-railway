@@ -35,6 +35,7 @@ import model_rotation
 import notifier
 import whatsapp
 import connectors
+import wa_link
 import github_tools
 import mcp_client
 from task_runner import TaskRunner
@@ -877,15 +878,17 @@ processed_wa_ids: list[str] = []
 
 
 def send_owner_message(text: str) -> bool:
-    """Message the owner on WhatsApp. Returns False when WhatsApp isn't set up."""
+    """Message the owner on WhatsApp (QR link first, then the Meta Cloud API). False when neither is set up."""
     token, phone_id, owner = (settings.get("whatsapp_token"), settings.get("whatsapp_phone_id"),
                               settings.get("whatsapp_owner"))
-    if not (token and phone_id and owner):
+    if not (wa.connected or (token and phone_id and owner)):
         return False
     base = os.getenv("JARVIS_PUBLIC_URL", "").strip().rstrip("/") or (
         "https://" + os.getenv("RAILWAY_PUBLIC_DOMAIN", "").strip() if os.getenv("RAILWAY_PUBLIC_DOMAIN") else "")
     if base:  # make /media/... links tappable in WhatsApp
         text = re.sub(r"(?<![\w/])/media/", base + "/media/", text)
+    if wa.connected:
+        return wa.send(text)
     try:
         whatsapp.send_text(token, phone_id, owner, text)
         return True
@@ -894,15 +897,59 @@ def send_owner_message(text: str) -> bool:
         return False
 
 
-def handle_whatsapp_message(text: str) -> None:
+def handle_whatsapp_message(text: str, image_b64: str = "") -> None:
     """Answer on WhatsApp. If the request became a long task, send the result when it finishes."""
-    result = chat_full(text, "whatsapp-owner")
+    if not text and image_b64:
+        text = "Identify everything in this photo. What is each item, what is it for, how to use it?"
+    result = chat_full(text, "whatsapp-owner", image_b64)
     send_owner_message(result["response"])
     task = result["task"]
     if task and task["status"] in ("pending", "running"):
         finished = runner.wait(task["id"], 900)
         if finished and finished["status"] in ("done", "error"):
             send_owner_message(task_reply(finished))
+
+
+wa = wa_link.WhatsAppLink(Path(DATA_DIR), PORT, handle_whatsapp_message)
+connectors.whatsapp_qr = wa
+
+
+@app.post("/internal/whatsapp/event")
+async def whatsapp_bridge_event(request: Request):
+    """Events from the local WhatsApp bridge process. Needs the secret that only this server and the bridge share."""
+    if not wa.check_secret(request.headers.get("x-internal-secret", "")):
+        return JSONResponse({"error": "Forbidden"}, status_code=403)
+    wa.handle_event(await request.json())
+    return {"ok": True}
+
+
+@app.get("/api/whatsapp/link")
+async def api_wa_link(request: Request):
+    return admin_check(request) or wa.public()
+
+
+@app.post("/api/whatsapp/link/start")
+async def api_wa_link_start(request: Request):
+    denied = admin_check(request)
+    if denied:
+        return denied
+    settings.update({"whatsapp_qr": "on"})
+    wa.start()
+    return wa.public()
+
+
+@app.post("/api/whatsapp/link/stop")
+async def api_wa_link_stop(request: Request):
+    denied = admin_check(request)
+    if denied:
+        return denied
+    try:
+        unlink = bool((await request.json()).get("unlink"))
+    except ValueError:
+        unlink = False
+    settings.update({"whatsapp_qr": "off"})
+    await asyncio.get_event_loop().run_in_executor(None, wa.stop, unlink)
+    return wa.public()
 
 
 @app.get("/webhook/whatsapp")
@@ -1024,6 +1071,8 @@ def memory_sync_loop() -> None:
 
 @app.on_event("startup")
 async def start_background_jobs():
+    if settings.get("whatsapp_qr").lower() in ("1", "true", "on", "yes"):
+        wa.start()
     threading.Thread(target=memory_sync_loop, daemon=True).start()
     threading.Thread(target=runner.loop, daemon=True).start()
     threading.Thread(target=connectors.recheck_loop, daemon=True, args=(settings, vault)).start()

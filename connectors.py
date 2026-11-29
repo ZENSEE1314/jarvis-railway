@@ -25,6 +25,7 @@ DEFINITIONS = {
     "memory": ("Memory vault", [], "Linked notes you can open in Obsidian, optionally backed up to a private git repo."),
 }
 
+whatsapp_qr = None  # set by the server: the QR-linked WhatsApp (wa_link.WhatsAppLink)
 _results: dict[str, dict] = {}
 _lock = threading.Lock()
 
@@ -33,6 +34,8 @@ def _configured(settings, cid: str) -> bool:
     if cid == "google":
         return bool(settings.get("ics_url") or "gmail" in settings.get("imap_host").lower() and settings.get("imap_password"))
     if cid == "memory":
+        return True
+    if cid == "whatsapp" and whatsapp_qr is not None and whatsapp_qr.state not in ("off", "unavailable"):
         return True
     return all(settings.get(k) for k in DEFINITIONS[cid][1])
 
@@ -76,6 +79,10 @@ def _check(settings, cid: str, vault=None) -> str:
         return " ".join(parts)
     if cid == "github":
         return f"Signed in as {github_tools.whoami(settings.get('github_token'))}."
+    if cid == "whatsapp" and whatsapp_qr is not None and whatsapp_qr.state not in ("off", "unavailable"):
+        if not whatsapp_qr.connected:
+            raise RuntimeError("Not linked yet. Scan the QR code on the Settings page.")
+        return f"Linked by QR as +{whatsapp_qr.number}."
     if cid == "whatsapp":
         req = urllib.request.Request(
             f"https://graph.facebook.com/v21.0/{settings.get('whatsapp_phone_id')}?fields=display_phone_number",
