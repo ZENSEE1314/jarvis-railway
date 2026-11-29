@@ -149,6 +149,13 @@ class Vault:
             if not self.dirty:
                 return "Nothing new."
             self.dirty = False
+        try:
+            return self._sync_locked()
+        except FileNotFoundError:
+            self.dirty = True
+            return "Git isn't installed on this server, so the backup can't run."
+
+    def _sync_locked(self) -> str:
         project_sandbox.ensure_repo(self.root, self.remote)
         flagged = project_sandbox.find_secrets(self.root, ".")
         if flagged:
