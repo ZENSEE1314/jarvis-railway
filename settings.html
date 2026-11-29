@@ -92,7 +92,8 @@
     <h2>Memory backup</h2>
     <p class="hint">Jarvis keeps its memory as linked notes you can open in Obsidian. Give a private git repo to back them up.</p>
     <label for="vault_remote">Memory git repo URL</label><input id="vault_remote" data-key="vault_remote" placeholder="https://github.com/you/jarvis-memory.git">
-    <div class="row"><button class="ghost" data-test="memory">Back up now</button><span class="status" data-result="memory"></span></div>
+    <label for="vault_token">Git access token with write access to that repo (GitHub: Settings, Developer settings, fine-grained token, Contents: read and write)</label><input id="vault_token" data-key="vault_token" type="password" autocomplete="off">
+    <div class="row"><button class="ghost" data-test="memory">Save and back up now</button><span class="status" data-result="memory"></span></div>
   </section>
 
   <div class="row"><button id="save">Save settings</button></div>
@@ -123,18 +124,21 @@ async function load() {
   } catch (e) { say(e.message, false); }
 }
 $('#load').onclick = load;
-$('#save').onclick = async () => {
-  if (!loaded) return say('Unlock first.', false);
+async function saveAll() {
   const body = {};
   $$('[data-key]').forEach(el => { body[el.dataset.key] = el.type === 'checkbox' ? (el.checked ? 'on' : 'off') : el.value; });
-  try { const r = await api('/api/settings', body); say(r.saved.length ? 'Saved: ' + r.saved.join(', ') : 'Nothing changed.', true); await load(); }
+  return api('/api/settings', body);
+}
+$('#save').onclick = async () => {
+  if (!loaded) return say('Unlock first.', false);
+  try { const r = await saveAll(); say(r.saved.length ? 'Saved: ' + r.saved.join(', ') : 'Nothing changed.', true); await load(); }
   catch (e) { say(e.message, false); }
 };
 $$('[data-test]').forEach(btn => btn.onclick = async () => {
   const out = document.querySelector('[data-result="' + btn.dataset.test + '"]');
   if (!loaded) return say('Unlock first.', false);
   out.textContent = 'Testing…'; out.className = 'status';
-  try { const r = await api('/api/settings/test', { what: btn.dataset.test }); out.textContent = r.detail; out.className = 'status ' + (r.ok ? 'ok' : 'bad'); }
+  try { await saveAll(); const r = await api('/api/settings/test', { what: btn.dataset.test }); out.textContent = r.detail; out.className = 'status ' + (r.ok ? 'ok' : 'bad'); }
   catch (e) { out.textContent = e.message; out.className = 'status bad'; }
 });
 if (token()) { $('#admin').value = token(); load(); }
