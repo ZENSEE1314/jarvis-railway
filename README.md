@@ -291,3 +291,37 @@ need an approved message template (not built yet).
 email and events starting in 10 to 25 minutes.
 
 Run the tests with `pip install httpx` then `python -m unittest tests.test_assistant`.
+
+## Tasks run themselves
+
+Say what you want ("write a post about coffee", "make me a poster like this photo", "check my open
+pull requests"). Jarvis creates a task, hands it to the right agent and runs it on the server straight
+away. You get the result in the chat, or, for slower work, a note that it's still going and the finished
+result appears in the chat by itself. The Dashboard shows every task with its status, result and any
+image, plus **Run again** and **Remove**. Tasks created from the dashboard or the API are picked up
+within about 10 seconds, and tasks interrupted by a redeploy are queued again.
+
+- Only requests become tasks ("create now", "can you write ..."), not statements.
+- Poster or image requests use the last photo you sent as a style reference.
+- Code builds (`build me ...`) run only where Claude Code is installed, see above. Elsewhere the Coder
+  agent answers with code in the result.
+- Video needs a video provider enabled on the AI gateway. Without one the task fails with that reason.
+
+## Connectors
+
+The Dashboard shows the real state of each connector (not configured, configured, connected or error)
+with a **Test** button. Set them up on `/settings`.
+
+| Connector | What it does |
+|---|---|
+| Email (IMAP) / Google Workspace | "check my email" (read-only). Gmail needs an app password. |
+| Calendar (iCal link) | "what's on my schedule today / tomorrow / this week" |
+| GitHub | token needed. "show my repos", "my open pull requests", "issues in owner/repo" (read-only) |
+| WhatsApp | command Jarvis and get results from your number |
+| Remote MCP server | `mcp tools` lists its tools, `mcp call tool_name {"arg": "value"}` runs one |
+| Memory vault | linked notes, optional git backup |
+
+Google Drive and Docs are not supported.
+
+Tests: `python -m unittest tests.test_assistant tests.test_engine` (needs `pip install httpx`).
+

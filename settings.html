@@ -67,6 +67,22 @@
   </section>
 
   <section>
+    <h2>GitHub (read-only)</h2>
+    <p class="hint">Create a fine-grained or classic personal access token with read access (GitHub, Settings, Developer settings). Then say "show my repos", "my open pull requests" or "issues in owner/repo".</p>
+    <label for="github_token">Personal access token</label><input id="github_token" data-key="github_token" type="password" autocomplete="off">
+    <div class="row"><button class="ghost" data-test="github">Test GitHub</button><span class="status" data-result="github"></span></div>
+  </section>
+
+  <section>
+    <h2>MCP server</h2>
+    <p class="hint">Any remote MCP server (Streamable HTTP). Say "mcp tools" to list its tools and <code>mcp call tool_name {"arg": "value"}</code> to use one.</p>
+    <label for="mcp_name">Name</label><input id="mcp_name" data-key="mcp_name" placeholder="My MCP server">
+    <label for="mcp_url">Server address</label><input id="mcp_url" data-key="mcp_url" placeholder="https://example.com/mcp">
+    <label for="mcp_token">Access token (if it needs one)</label><input id="mcp_token" data-key="mcp_token" type="password" autocomplete="off">
+    <div class="row"><button class="ghost" data-test="mcp">Test MCP</button><span class="status" data-result="mcp"></span></div>
+  </section>
+
+  <section>
     <h2>Proactive updates</h2>
     <p class="hint">Jarvis checks every 5 minutes and WhatsApps you about new email and meetings starting soon. Needs email or calendar, plus WhatsApp.</p>
     <div class="toggle"><input id="proactive" data-key="proactive" type="checkbox"><label for="proactive" style="margin:0">Message me about new email and upcoming events</label></div>
