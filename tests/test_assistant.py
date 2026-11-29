@@ -182,8 +182,26 @@ class VaultSyncTests(unittest.TestCase):
         self.assertTrue(any(a.startswith("http.extraheader=Authorization: Basic ") for a in push))
         self.assertNotIn("ghp_secretvalue123", message)
         self.assertNotIn(vault._encoded_token(), message)
-        self.assertIn("push failed", message)
+        self.assertIn("push to git failed", message)
         self.assertNotIn("ghp_secretvalue123", " ".join(" ".join(c) for c in calls if "push" not in c))
+
+    def test_a_failed_push_is_retried_not_reported_as_nothing_new(self):
+        import subprocess
+        remote = tempfile.mkdtemp() + "/remote.git"
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", remote], check=True)
+        vault = memory_vault.Vault(Path(tempfile.mkdtemp()), remote + ".missing")   # wrong address: push fails
+        vault.remember_fact("the garage code is 5512 for the side door")
+        self.assertIn("push to git failed", vault.sync())
+        vault.dirty = True
+        self.assertIn("push to git failed", vault.sync())   # still unpushed, so it says so again
+        vault.remote = remote                               # fix the address
+        vault.dirty = True
+        self.assertEqual(vault.sync(), "Memory synced to git.")   # the earlier commit now reaches the remote
+        files = subprocess.run(["git", "--git-dir", remote, "ls-tree", "-r", "--name-only", "main"],
+                               capture_output=True, text=True).stdout
+        self.assertIn("Home.md", files)
+        vault.dirty = True
+        self.assertEqual(vault.sync(), "Nothing new.")
 
     def test_missing_git_gives_a_plain_message(self):
         import project_sandbox
@@ -211,7 +229,7 @@ class VaultSyncTests(unittest.TestCase):
         self.assertEqual(shown["vault_remote"]["value"], "https://example.invalid/x.git")
         r = client.post("/api/settings/test", json={"what": "memory"}, headers=auth).json()
         self.assertFalse(r["ok"])  # the fake address can't be reached, and it says so instead of crashing
-        self.assertIn("push failed", r["detail"])
+        self.assertIn("push to git failed", r["detail"])
         self.assertNotIn("ghp_abc", r["detail"])
         server.settings.update({"vault_remote": None, "vault_token": None})
 
