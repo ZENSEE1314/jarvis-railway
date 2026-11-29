@@ -64,7 +64,7 @@ class EventTests(unittest.TestCase):
 class EndpointTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.client = TestClient(server.app)
+        cls.client = TestClient(server.app, headers={"authorization": "Bearer admin-secret"})
 
     def test_internal_endpoint_needs_the_secret(self):
         body = {"type": "qr", "qr": "2@x,y,z,w"}
@@ -79,7 +79,7 @@ class EndpointTests(unittest.TestCase):
     def test_link_endpoints_need_the_admin_token(self):
         for method, path in (("get", "/api/whatsapp/link"), ("post", "/api/whatsapp/link/start"),
                              ("post", "/api/whatsapp/link/stop")):
-            self.assertEqual(getattr(self.client, method)(path).status_code, 401)
+            self.assertEqual(getattr(TestClient(server.app), method)(path).status_code, 401)
         self.assertEqual(self.client.get("/api/whatsapp/link", headers=AUTH).status_code, 200)
 
     def test_start_reports_when_node_is_missing(self):

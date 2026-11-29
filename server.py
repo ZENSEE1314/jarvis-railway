@@ -10,10 +10,13 @@ This runs on Railway and serves:
 
 import asyncio
 import json
+import time
+import hmac
 import logging
 import os
 import re
 import threading
+from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 import urllib.request
 import urllib.error
@@ -21,7 +24,7 @@ from pathlib import Path
 
 import uvicorn
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Request
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from dotenv import load_dotenv
@@ -35,6 +38,9 @@ import model_rotation
 import notifier
 import whatsapp
 import connectors
+import icons
+import push
+import weather
 import wa_link
 import github_tools
 import mcp_client
@@ -455,6 +461,11 @@ def on_task_finished(task: dict) -> None:
     vault.record_project(task["title"][:50], task["description"], outcome)
     if task["status"] == "error":
         vault.record_lesson(f"Task '{task['title'][:60]}' failed: {task.get('error', '')[:120]}")
+    snippet = re.sub(r"/media/\S+|Prompt used:.*", "", task.get("result") or "", flags=re.DOTALL).strip().replace("\n", " ")
+    threading.Thread(target=push_service.notify_all, daemon=True, args=(
+        ("Task done: " if task["status"] == "done" else "Task failed: ") + task["title"][:60],
+        snippet[:160] if task["status"] == "done" else (task.get("error") or "Open Jarvis to retry."),
+        "/app", task["id"])).start()
 
 
 runner = TaskRunner(brain, ask_ai, lambda text: handle_assistant_commands(text), make_image_file, make_video_file,
@@ -832,6 +843,9 @@ async def api_worker_activity(request: Request, event: WorkerEvent):
 @app.websocket("/ws")
 async def ws_endpoint(websocket: WebSocket):
     await websocket.accept()
+    if not owner_authorized(websocket.query_params.get("key", "")):
+        await websocket.close(code=4401)
+        return
     session_id = f"ws_{id(websocket)}"
     log.info("WebSocket connected: %s", session_id)
 
@@ -1077,7 +1091,203 @@ async def start_background_jobs():
     threading.Thread(target=runner.loop, daemon=True).start()
     threading.Thread(target=connectors.recheck_loop, daemon=True, args=(settings, vault)).start()
     threading.Thread(target=notifier.run_loop, daemon=True, args=(
-        settings, send_owner_message, Path(DATA_DIR) / "notifier_seen.json", local_tz)).start()
+        settings, notify_owner, Path(DATA_DIR) / "notifier_seen.json", local_tz)).start()
+
+
+
+# ---- App: push notifications, weather, briefing, installable web app ----
+def push_subject() -> str:
+    base = os.getenv("JARVIS_PUBLIC_URL", "").strip() or (
+        "https://" + os.getenv("RAILWAY_PUBLIC_DOMAIN", "") if os.getenv("RAILWAY_PUBLIC_DOMAIN") else "")
+    return base or "mailto:jarvis@example.com"
+
+
+push_service = push.PushService(Path(DATA_DIR), push_subject)
+
+
+def notify_owner(text: str) -> None:
+    """Tell the owner everywhere Jarvis can reach them: phone notification and WhatsApp."""
+    push_service.notify_all("Jarvis", text, "/app")
+    send_owner_message(text)
+
+
+def owner_keys() -> list[str]:
+    return [k for k in (os.getenv("JARVIS_ADMIN_TOKEN", "").strip(), os.getenv("JARVIS_WORKER_TOKEN", "").strip()) if k]
+
+
+def owner_authorized(given: str) -> bool:
+    keys = owner_keys()
+    return not keys or any(hmac.compare_digest(k, given or "") for k in keys)
+
+
+@app.middleware("http")
+async def owner_gate(request: Request, call_next):
+    """The API reads email, calendar and GitHub, so it needs the owner's key (the admin token) once one is set."""
+    path = request.url.path
+    if path.startswith("/api/") and not path.startswith("/api/worker/"):
+        auth = request.headers.get("authorization", "")
+        given = auth[7:] if auth.lower().startswith("bearer ") else ""
+        if not owner_authorized(given):
+            return JSONResponse({"error": "Locked. Enter your Jarvis key.", "locked": True}, status_code=401)
+    return await call_next(request)
+
+
+_ics_cache: dict = {"at": 0.0, "url": "", "text": ""}
+
+
+def cached_ics(url: str) -> str:
+    if _ics_cache["url"] == url and time.time() - _ics_cache["at"] < 300:
+        return _ics_cache["text"]
+    text = integrations.fetch_ics(url)
+    _ics_cache.update(at=time.time(), url=url, text=text)
+    return text
+
+
+def salutation(hour: int) -> str:
+    return "Good morning" if 5 <= hour < 12 else "Good afternoon" if 12 <= hour < 17 else "Good evening"
+
+
+def short_title(title: str, words: int = 7) -> str:
+    parts = title.split()
+    return " ".join(parts[:words]) + ("..." if len(parts) > words else "")
+
+
+def clock_words(moment: datetime) -> str:
+    return moment.strftime("%I:%M %p").lstrip("0")
+
+
+def build_briefing(name: str, tzname: str, city: str, lat: float | None, lon: float | None, since: float) -> dict:
+    try:
+        tz = ZoneInfo(tzname) if tzname else local_tz()
+    except Exception:
+        tz = local_tz()
+    now = datetime.now(tz)
+    out = {"greeting": f"{salutation(now.hour)}, {name}.", "time": clock_words(now), "weather": None,
+           "weather_error": "", "events": None, "calendar_error": ""}
+    speech = [out["greeting"], f"It's {clock_words(now)}."]
+
+    try:
+        out["weather"] = weather.get_weather(city, lat, lon)
+        speech.append(weather.spoken(out["weather"]))
+    except weather.WeatherError as e:
+        out["weather_error"] = str(e)
+
+    if settings.get("ics_url"):
+        try:
+            start, end, _ = integrations.window_for("today", tz)
+            events = integrations.events_between(cached_ics(settings.get("ics_url")), start, end, tz)
+            out["events"] = [{"title": e["title"], "time": "All day" if e["all_day"] else clock_words(e["start"]),
+                              "start": e["start"].isoformat(), "all_day": e["all_day"],
+                              "past": (not e["all_day"]) and e["start"] < now} for e in events]
+            upcoming = [e for e in events if e["all_day"] or e["start"] >= now]
+            if not events:
+                speech.append("Your calendar is clear today.")
+            elif not upcoming:
+                speech.append("You have nothing left on your calendar today.")
+            else:
+                items = [f"{e['title']} at {clock_words(e['start'])}" if not e["all_day"] else f"{e['title']} all day"
+                         for e in upcoming[:3]]
+                speech.append(f"You have {len(upcoming)} event{'s' if len(upcoming) != 1 else ''} coming up today: "
+                              + ", then ".join(items) + ".")
+        except Exception as e:
+            log.error("Briefing calendar error: %s", e)
+            out["calendar_error"] = "I couldn't read your calendar."
+
+    tasks = brain.tasks()
+    counts = {s: sum(1 for t in tasks if t["status"] == s) for s in ("pending", "running", "done", "error")}
+    finished_since = [t for t in tasks if t["status"] == "done" and since and (t.get("finished_at") or "") > datetime.fromtimestamp(since, timezone.utc).isoformat()]
+    failed_since = [t for t in tasks if t["status"] == "error" and since and (t.get("finished_at") or "") > datetime.fromtimestamp(since, timezone.utc).isoformat()]
+    active = [t for t in tasks if t["status"] in ("pending", "running")]
+    out["tasks"] = {**counts, "finished_since": len(finished_since), "failed_since": len(failed_since),
+                    "recent": [{"id": t["id"], "title": t["title"], "status": t["status"], "updated_at": t["updated_at"]}
+                               for t in sorted(tasks, key=lambda t: t["updated_at"], reverse=True)[:5]]}
+    if finished_since:
+        speech.append(f"While you were away, {len(finished_since)} task{'s' if len(finished_since) != 1 else ''} "
+                      f"finished, including {short_title(finished_since[-1]['title'])}.")
+    if failed_since:
+        speech.append(f"{len(failed_since)} task{'s' if len(failed_since) != 1 else ''} failed and need your attention.")
+    if active:
+        speech.append(f"{len(active)} task{'s are' if len(active) != 1 else ' is'} still in progress, starting with "
+                      f"{short_title(active[0]['title'])}.")
+    elif not finished_since and not failed_since:
+        speech.append("No tasks are waiting on you.")
+    speech.append("All systems are online.")
+    out["speech"] = " ".join(speech)
+    return out
+
+
+@app.get("/api/briefing")
+async def api_briefing(name: str = "Sir", tz: str = "", city: str = "", lat: float | None = None,
+                       lon: float | None = None, since: float = 0):
+    return await asyncio.get_event_loop().run_in_executor(
+        None, build_briefing, name.strip()[:30] or "Sir", tz, city.strip()[:80], lat, lon, since)
+
+
+@app.get("/api/weather")
+async def api_weather(city: str = "", lat: float | None = None, lon: float | None = None):
+    try:
+        return await asyncio.get_event_loop().run_in_executor(None, weather.get_weather, city, lat, lon)
+    except weather.WeatherError as e:
+        return JSONResponse({"error": str(e)}, status_code=502)
+
+
+@app.get("/api/push/key")
+async def api_push_key():
+    return {"key": push_service.public_key(), "subscribers": len(push_service.subscriptions())}
+
+
+@app.post("/api/push/subscribe")
+async def api_push_subscribe(request: Request):
+    ok = push_service.add(await request.json())
+    return {"ok": ok} if ok else JSONResponse({"error": "Not a valid push subscription"}, status_code=400)
+
+
+@app.post("/api/push/unsubscribe")
+async def api_push_unsubscribe(request: Request):
+    push_service.remove((await request.json()).get("endpoint", ""))
+    return {"ok": True}
+
+
+@app.post("/api/push/test")
+async def api_push_test():
+    sent = await asyncio.get_event_loop().run_in_executor(
+        None, push_service.notify_all, "Jarvis", "Notifications are working, Sir.", "/app", "test")
+    return {"sent": sent, "subscribers": len(push_service.subscriptions())}
+
+
+WEB_DIR = Path(__file__).resolve().parent / "web"
+if WEB_DIR.exists():
+    app.mount("/web", StaticFiles(directory=str(WEB_DIR)), name="web")
+
+
+@app.get("/manifest.json")
+async def manifest():
+    return JSONResponse({
+        "name": "J.A.R.V.I.S.", "short_name": "Jarvis", "description": "Your personal AI assistant.",
+        "start_url": "/app", "scope": "/", "display": "standalone", "orientation": "portrait",
+        "background_color": "#0A0A0F", "theme_color": "#0A0A0F",
+        "icons": [{"src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable"},
+                  {"src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"}],
+    }, media_type="application/manifest+json")
+
+
+@app.get("/sw.js")
+async def service_worker():
+    page = WEB_DIR / "sw.js"
+    return Response(page.read_text(encoding="utf-8") if page.exists() else "", media_type="text/javascript",
+                    headers={"Service-Worker-Allowed": "/", "Cache-Control": "no-cache"})
+
+
+@app.get("/icon-{size}.png")
+async def icon(size: int):
+    if size not in (192, 512):
+        return Response(status_code=404)
+    return Response(icons.orb_icon(size), media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
+
+
+@app.get("/apple-touch-icon.png")
+async def apple_icon():
+    return Response(icons.orb_icon(192), media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
 
 
 if __name__ == "__main__":

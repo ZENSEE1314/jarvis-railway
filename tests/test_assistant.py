@@ -80,7 +80,7 @@ class CalendarTests(unittest.TestCase):
 class WebTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.client = TestClient(server.app)
+        cls.client = TestClient(server.app, headers={"authorization": "Bearer admin-secret"})
         server.settings.update({"whatsapp_owner": "+60 12-345 6789", "whatsapp_app_secret": "appsecret",
                                 "whatsapp_verify_token": "verify-me"})
         cls.sent = []
@@ -123,7 +123,7 @@ class WebTests(unittest.TestCase):
         self.assertEqual(len([s for s in self.sent if "filed that" in s]), 1)
 
     def test_settings_need_admin_token(self):
-        self.assertEqual(self.client.get("/api/settings").status_code, 401)
+        self.assertEqual(TestClient(server.app).get("/api/settings").status_code, 401)
         r = self.client.get("/api/settings", headers={"authorization": "Bearer admin-secret"})
         self.assertEqual(r.status_code, 200)
         self.assertNotIn("appsecret", json.dumps(r.json()))  # secrets are never returned
@@ -225,7 +225,7 @@ class VaultSyncTests(unittest.TestCase):
         self.assertTrue(vault.dirty)  # it will try again once git is available
 
     def test_missing_token_hint_and_settings_api(self):
-        client = TestClient(server.app)
+        client = TestClient(server.app, headers={"authorization": "Bearer admin-secret"})
         auth = {"authorization": "Bearer admin-secret"}
         client.post("/api/settings", json={"vault_remote": "https://example.invalid/x.git", "vault_token": "ghp_abc"}, headers=auth)
         shown = client.get("/api/settings", headers=auth).json()["settings"]

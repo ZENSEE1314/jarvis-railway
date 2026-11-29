@@ -7,6 +7,10 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="theme-color" content="#0A0A0F">
 <link rel="manifest" href="/manifest.json">
+<link rel="icon" type="image/png" href="/icon-192.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="stylesheet" href="/web/home.css">
+<script src="/web/auth.js"></script>
 <title>J.A.R.V.I.S.</title>
 <style>
 *{margin:0;padding:0;box-sizing:border-box}
@@ -158,16 +162,58 @@ input[type=file]{display:none}
     <button class="test-btn" onclick="testConnection()">Test Connection</button>
     <button class="save-btn" onclick="saveConfig()">Save</button>
   </div>
+
+  <h4>HOME SCREEN</h4>
+  <label>City for the weather</label>
+  <input id="cfgCity" placeholder="Kuala Lumpur">
+  <div class="inline"><button class="mini" id="cfgGeo">Use my location instead</button></div>
+  <div class="inline"><label><input type="checkbox" id="cfgSpeak" style="width:auto"> Jarvis speaks his replies</label></div>
+
+  <h4>JARVIS KEY</h4>
+  <input id="cfgKey" type="password" placeholder="Your Jarvis key (the admin token)">
+  <div class="note">Needed once your server is locked. It stays on this phone.</div>
+
+  <h4>INTRO MUSIC</h4>
+  <div class="inline"><button class="mini" id="musicPick">Choose a music file</button><button class="mini" id="musicClear">Remove</button></div>
+  <div class="note" id="musicName"></div>
+  <div class="note">Plays when you wake Jarvis, then fades. The file never leaves this phone. Without one, Jarvis plays his own power-up sound.</div>
+  <input type="file" id="musicFile" accept="audio/*" hidden>
+
+  <h4>NOTIFICATIONS</h4>
+  <div class="inline"><button class="mini" id="notifyEnable">Enable</button><button class="mini" id="notifyTest">Send a test</button></div>
+  <div class="note" id="notifyNote"></div>
 </div>
 
 <div class="orb-container"><div class="orb" id="orb"></div></div>
 
 <div class="tabs">
-  <button class="tab active" id="chatTab" onclick="showView('chat')">CHAT</button>
+  <button class="tab active" id="homeTab">HOME</button>
+  <button class="tab" id="chatTab" onclick="showView('chat')">CHAT</button>
   <button class="tab" id="dashTab" onclick="showView('dashboard'); loadDashboard()">DASHBOARD</button>
 </div>
 
-<div class="view active" id="chatView">
+<div class="view active" id="homeView">
+  <div class="home">
+    <div class="home-top"><div id="homeGreeting">J.A.R.V.I.S.</div><div id="homeClock"></div></div>
+    <div class="orb-stage" role="button" aria-label="Jarvis. Tap to wake, hold to talk.">
+      <canvas id="orbCanvas"></canvas>
+      <div id="orbHint" class="pulse">Tap to wake Jarvis</div>
+    </div>
+    <div class="home-reply" id="homeReply" aria-live="polite"></div>
+    <div class="home-tools">
+      <button class="chip" id="speakChip">🔊 Voice on</button>
+      <button class="chip" id="notifyChip">🔕 Enable notifications</button>
+      <button class="chip" id="installChip" hidden>⬇️ Install app</button>
+    </div>
+    <div class="cards">
+      <div class="card" id="cardWeather"><h3>WEATHER</h3><div class="muted">Loading...</div></div>
+      <div class="card" id="cardSchedule"><h3>TODAY</h3><div class="muted">Loading...</div></div>
+      <div class="card" id="cardTasks"><h3>TASKS</h3><div class="muted">Loading...</div></div>
+    </div>
+  </div>
+</div>
+
+<div class="view" id="chatView">
   <div class="chat" id="chat"></div>
 </div>
 
@@ -672,5 +718,6 @@ checkConnection();
 loadDashboard(false);
 if('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(()=>{});
 </script>
+<script src="/web/home.js"></script>
 </body>
 </html>
