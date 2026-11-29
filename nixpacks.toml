@@ -1,6 +1,6 @@
 # Railway Nixpacks config (alternative to Dockerfile)
 [phases.setup]
-nixPkgs = ["python311", "curl"]
+nixPkgs = ["python311", "curl", "git"]
 
 [phases.install]
 cmds = ["pip install -r requirements.txt"]

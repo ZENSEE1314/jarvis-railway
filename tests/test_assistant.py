@@ -185,6 +185,22 @@ class VaultSyncTests(unittest.TestCase):
         self.assertIn("push failed", message)
         self.assertNotIn("ghp_secretvalue123", " ".join(" ".join(c) for c in calls if "push" not in c))
 
+    def test_missing_git_gives_a_plain_message(self):
+        import project_sandbox
+        vault = memory_vault.Vault(Path(tempfile.mkdtemp()), "https://example.invalid/x.git")
+        vault.write("Facts", "something", "body")
+        orig = project_sandbox._git
+
+        def no_git(repo, *args):
+            raise FileNotFoundError(2, "No such file or directory", "git")
+        project_sandbox._git = no_git
+        try:
+            message = vault.sync()
+        finally:
+            project_sandbox._git = orig
+        self.assertEqual(message, "Git isn't installed on this server, so the backup can't run.")
+        self.assertTrue(vault.dirty)  # it will try again once git is available
+
     def test_missing_token_hint_and_settings_api(self):
         client = TestClient(server.app)
         auth = {"authorization": "Bearer admin-secret"}
