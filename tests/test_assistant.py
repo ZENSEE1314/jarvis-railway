@@ -140,5 +140,65 @@ class WebTests(unittest.TestCase):
             server.settings.update({"imap_host": None, "imap_user": None, "imap_password": None})
 
 
+class VaultSyncTests(unittest.TestCase):
+    def test_sync_to_a_local_repo_with_a_token_set(self):
+        import subprocess
+        remote = tempfile.mkdtemp() + "/remote.git"
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", remote], check=True)
+        vault = memory_vault.Vault(Path(tempfile.mkdtemp()), remote)
+        vault.token = "t0ken-value"
+        vault.remember_fact("the office door code is 4821 and the wifi is guest")
+        self.assertEqual(vault.sync(), "Memory synced to git.")
+        files = subprocess.run(["git", "--git-dir", remote, "ls-tree", "-r", "--name-only", "main"],
+                               capture_output=True, text=True).stdout
+        self.assertIn("Home.md", files)
+        self.assertEqual(vault.sync(), "Nothing new.")
+
+    def test_token_goes_in_a_header_and_never_in_errors(self):
+        import project_sandbox
+        vault = memory_vault.Vault(Path(tempfile.mkdtemp()), "https://example.invalid/x.git")
+        vault.token = "ghp_secretvalue123"
+        vault.write("Facts", "something", "body")
+        calls = []
+        orig = project_sandbox._git
+
+        class Result:
+            def __init__(self, code, err=""):
+                self.returncode, self.stderr, self.stdout = code, err, ""
+
+        def fake_git(repo, *args):
+            calls.append(args)
+            if "push" in args:
+                return Result(1, "fatal: auth failed for header " + vault._encoded_token() + " and ghp_secretvalue123")
+            if "diff" in args:
+                return Result(1)  # something staged
+            return Result(0)
+        project_sandbox._git = fake_git
+        try:
+            message = vault.sync()
+        finally:
+            project_sandbox._git = orig
+        push = next(c for c in calls if "push" in c)
+        self.assertTrue(any(a.startswith("http.extraheader=Authorization: Basic ") for a in push))
+        self.assertNotIn("ghp_secretvalue123", message)
+        self.assertNotIn(vault._encoded_token(), message)
+        self.assertIn("push failed", message)
+        self.assertNotIn("ghp_secretvalue123", " ".join(" ".join(c) for c in calls if "push" not in c))
+
+    def test_missing_token_hint_and_settings_api(self):
+        client = TestClient(server.app)
+        auth = {"authorization": "Bearer admin-secret"}
+        client.post("/api/settings", json={"vault_remote": "https://example.invalid/x.git", "vault_token": "ghp_abc"}, headers=auth)
+        shown = client.get("/api/settings", headers=auth).json()["settings"]
+        self.assertTrue(shown["vault_token"]["set"])
+        self.assertNotIn("ghp_abc", json.dumps(shown))
+        self.assertEqual(shown["vault_remote"]["value"], "https://example.invalid/x.git")
+        r = client.post("/api/settings/test", json={"what": "memory"}, headers=auth).json()
+        self.assertFalse(r["ok"])  # the fake address can't be reached, and it says so instead of crashing
+        self.assertIn("push failed", r["detail"])
+        self.assertNotIn("ghp_abc", r["detail"])
+        server.settings.update({"vault_remote": None, "vault_token": None})
+
+
 if __name__ == "__main__":
     unittest.main()

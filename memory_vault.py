@@ -2,6 +2,7 @@
 
 Open the vault folder in Obsidian to browse it. Everything written here is scrubbed of anything that looks like a secret.
 """
+import base64
 import re
 import threading
 from datetime import datetime
@@ -38,6 +39,7 @@ class Vault:
     def __init__(self, root: Path, remote: str = ""):
         self.root = Path(root)
         self.remote = remote
+        self.token = ""  # git access token for pushing; sent as a request header, never stored in the repo URL
         self.lock = threading.Lock()
         self.dirty = False
         self.root.mkdir(parents=True, exist_ok=True)
@@ -155,13 +157,31 @@ class Vault:
         project_sandbox._git(self.root, "add", "-A")
         if project_sandbox._git(self.root, "diff", "--cached", "--quiet").returncode == 0:
             return "Nothing new."
-        commit = project_sandbox._git(self.root, "commit", "-q", "-m", "Jarvis memory update")
+        commit = project_sandbox._git(self.root, "-c", "user.name=Jarvis", "-c", "user.email=jarvis@localhost",
+                                      "commit", "-q", "-m", "Jarvis memory update")
         if commit.returncode != 0:
             self.dirty = True
             return f"Commit failed: {commit.stderr.strip()[:200]}"
-        project_sandbox._git(self.root, "pull", "--rebase", "-q", "origin", "main")
-        push = project_sandbox._git(self.root, "push", "-q", "-u", "origin", "HEAD:main")
+        auth = self._auth_args()
+        project_sandbox._git(self.root, *auth, "pull", "--rebase", "-q", "origin", "main")
+        push = project_sandbox._git(self.root, *auth, "push", "-q", "-u", "origin", "HEAD:main")
         if push.returncode != 0:
             self.dirty = True
-            return f"Committed, but push failed: {push.stderr.strip()[:200]}"
+            hint = "" if self.token else " Add a git access token on the Settings page."
+            return f"Committed, but push failed: {self._clean(push.stderr)[:200]}{hint}"
         return "Memory synced to git."
+
+    def _encoded_token(self) -> str:
+        return base64.b64encode(f"x-access-token:{self.token}".encode()).decode()
+
+    def _auth_args(self) -> tuple:
+        if not self.token:
+            return ()
+        return ("-c", f"http.extraheader=Authorization: Basic {self._encoded_token()}")
+
+    def _clean(self, text: str) -> str:
+        """Error text with the token (plain or encoded) removed."""
+        text = text.strip()
+        if self.token:
+            text = text.replace(self.token, "[token]").replace(self._encoded_token(), "[token]")
+        return text

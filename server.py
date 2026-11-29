@@ -997,8 +997,10 @@ async def api_settings_test(request: Request):
             return {"ok": ok, "detail": "Test message sent." if ok else "Couldn't send. Check the token, phone number ID and your number."}
         if what == "memory":
             vault.remote = settings.get("vault_remote")
+            vault.token = settings.get("vault_token")
             vault.dirty = True
-            return {"ok": True, "detail": await loop.run_in_executor(None, vault.sync)}
+            detail = await loop.run_in_executor(None, vault.sync)
+            return {"ok": detail.startswith(("Memory synced", "Nothing new")), "detail": detail}
     except Exception as e:
         return {"ok": False, "detail": f"{type(e).__name__}: {str(e)[:150]}"}
     return JSONResponse({"error": "Unknown test"}, status_code=400)
@@ -1013,6 +1015,7 @@ def memory_sync_loop() -> None:
         time.sleep(MEMORY_SYNC_SECONDS)
         try:
             vault.remote = settings.get("vault_remote")
+            vault.token = settings.get("vault_token")
             if vault.remote:
                 vault.sync()
         except Exception as e:
