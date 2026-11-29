@@ -19,6 +19,10 @@ FIELDS = {
     "timezone": ("JARVIS_TIMEZONE", False),
     "proactive": ("JARVIS_PROACTIVE", False),
     "vault_remote": ("JARVIS_VAULT_REMOTE", False),
+    "github_token": ("JARVIS_GITHUB_TOKEN", True),
+    "mcp_name": ("JARVIS_MCP_NAME", False),
+    "mcp_url": ("JARVIS_MCP_URL", False),
+    "mcp_token": ("JARVIS_MCP_TOKEN", True),
 }
 
 

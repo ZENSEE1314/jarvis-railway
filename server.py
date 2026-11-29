@@ -34,6 +34,10 @@ import memory_vault
 import model_rotation
 import notifier
 import whatsapp
+import connectors
+import github_tools
+import mcp_client
+from task_runner import TaskRunner
 from settings_store import Settings
 import code_agent
 import project_sandbox
@@ -132,14 +136,15 @@ def strip_reasoning(text: str) -> str:
     return re.sub(r"<think>.*?</think>", "", text or "", flags=re.DOTALL).strip()
 
 
-def call_freellm_once(messages: list, model: str, timeout: int, image_b64: str) -> tuple[str | None, bool]:
+def call_freellm_once(messages: list, model: str, timeout: int, image_b64: str,
+                      system: str = "", max_tokens: int = 1024) -> tuple[str | None, bool]:
     """One request to one model. Returns (reply, rate_limited)."""
     try:
         payload = json.dumps({
             "model": model,
-            "messages": [{"role": "system", "content": SYSTEM_PROMPT}] + with_image(messages, image_b64),
+            "messages": [{"role": "system", "content": system or SYSTEM_PROMPT}] + with_image(messages, image_b64),
             "temperature": 0.7,
-            "max_tokens": 1024,
+            "max_tokens": max_tokens,
         }).encode("utf-8")
         req = urllib.request.Request(
             f"{FREELLM_URL}/chat/completions",
@@ -161,7 +166,8 @@ def call_freellm_once(messages: list, model: str, timeout: int, image_b64: str) 
         return None, model_rotation.is_rate_limited(str(e))
 
 
-def call_freellm(messages: list, model: str = "", timeout: int = 60, image_b64: str = "") -> str | None:
+def call_freellm(messages: list, model: str = "", timeout: int = 60, image_b64: str = "",
+                 system: str = "", max_tokens: int = 1024) -> str | None:
     """Try the requested model, then the fallback models; skip ones that were just rate limited."""
     if not FREELLM_KEY:
         return None
@@ -171,7 +177,7 @@ def call_freellm(messages: list, model: str = "", timeout: int = 60, image_b64: 
         if os.getenv("JARVIS_AUTO_MODELS", "1") != "0":
             candidates = model_rotation.with_discovered(candidates, FREELLM_URL, FREELLM_KEY)
     for name in model_rotation.order(candidates):
-        reply, limited = call_freellm_once(messages, name, timeout, image_b64)
+        reply, limited = call_freellm_once(messages, name, timeout, image_b64, system, max_tokens)
         if reply:
             return reply
         if limited:
@@ -215,7 +221,7 @@ def call_ollama(messages: list) -> str | None:
         return None
 
 
-def call_gemini(messages: list, image_b64: str = "") -> str | None:
+def call_gemini(messages: list, image_b64: str = "", system: str = "", max_tokens: int = 1024) -> str | None:
     if not GEMINI_KEY:
         return None
     try:
@@ -232,9 +238,9 @@ def call_gemini(messages: list, image_b64: str = "") -> str | None:
             })
 
         body = json.dumps({
-            "system_instruction": {"parts": [{"text": SYSTEM_PROMPT}]},
+            "system_instruction": {"parts": [{"text": system or SYSTEM_PROMPT}]},
             "contents": contents,
-            "generationConfig": {"maxOutputTokens": 1024, "temperature": 0.7},
+            "generationConfig": {"maxOutputTokens": max_tokens, "temperature": 0.7},
         }).encode("utf-8")
 
         req = urllib.request.Request(
@@ -281,8 +287,14 @@ def record_build(result: dict) -> None:
         vault.record_lesson(f"Build failed for '{result['task'][:80]}': {result.get('error', 'unknown error')[:150]}")
 
 
-EMAIL_INTENT = re.compile(r"\b(check|read|any|new|show)\b.{0,20}\b(e-?mails?|mail|inbox)\b", re.IGNORECASE)
-SCHEDULE_INTENT = re.compile(r"\b(schedule|calendar|agenda|appointments?|meetings?)\b", re.IGNORECASE)
+QUERY_START = r"^\s*(?:jarvis[,\s]+)?(?:please\s+)?(?:can you\s+)?(?:check|read|show|list|any|do i have|have i got|what|when|am i|my|tell me|get|see|how many)\b"
+EMAIL_INTENT = re.compile(QUERY_START + r".{0,30}\b(e-?mails?|mail|inbox)\b", re.IGNORECASE)
+SCHEDULE_INTENT = re.compile(QUERY_START + r".{0,40}\b(schedule|calendar|agenda|appointments?|meetings?)\b", re.IGNORECASE)
+GITHUB_QUERY = re.compile(QUERY_START.replace("(?:check", "(?:github|check") + r".{0,40}\b(pull requests?|prs|repos|repositories|issues)\b",
+                          re.IGNORECASE)
+GITHUB_ISSUES_OF = re.compile(r"\bissues\b.{0,15}\b(?:in|for|on|of)\s+([\w.-]+/[\w.-]+)", re.IGNORECASE)
+MCP_TOOLS_CMD = re.compile(r"^\s*mcp\s+tools\s*$", re.IGNORECASE)
+MCP_CALL_CMD = re.compile(r"^\s*mcp\s+call\s+([\w.\-]+)\s*(\{.*\})?\s*$", re.IGNORECASE | re.DOTALL)
 REMEMBER_INTENT = re.compile(r"^\s*(?:jarvis[,\s]+)?remember(?:\s+that)?\s+(.{4,})$", re.IGNORECASE | re.DOTALL)
 
 
@@ -320,16 +332,50 @@ def handle_assistant_commands(text: str) -> str | None:
         except Exception as e:
             log.error("Calendar error: %s", e)
             return "I couldn't read your calendar, Sir. Check the calendar link on the Settings page."
+    if len(text) < 90 and GITHUB_QUERY.search(text):
+        token = settings.get("github_token")
+        if not token:
+            return "GitHub isn't connected yet, Sir. Add a token on the Settings page."
+        try:
+            issues_in = GITHUB_ISSUES_OF.search(text)
+            if issues_in:
+                return github_tools.repo_issues(token, issues_in.group(1))
+            if re.search(r"\b(pull requests?|prs)\b", text, re.IGNORECASE):
+                return github_tools.open_pull_requests(token)
+            return github_tools.my_repos(token)
+        except Exception as e:
+            log.error("GitHub error: %s", e)
+            return "I couldn't reach GitHub, Sir. Check the token on the Settings page."
+    mcp_tools = MCP_TOOLS_CMD.match(text)
+    mcp_call = MCP_CALL_CMD.match(text)
+    if mcp_tools or mcp_call:
+        if not settings.get("mcp_url"):
+            return "No MCP server is connected yet, Sir. Add its address on the Settings page."
+        try:
+            client = mcp_client.McpClient(settings.get("mcp_url"), settings.get("mcp_token"))
+            if mcp_tools:
+                tools = client.list_tools()
+                return "MCP tools, Sir:\n" + "\n".join(f"- {t['name']}: {(t.get('description') or '')[:90]}" for t in tools)
+            args = json.loads(mcp_call.group(2)) if mcp_call.group(2) else {}
+            return client.call_tool(mcp_call.group(1), args)
+        except Exception as e:
+            log.error("MCP error: %s", e)
+            return f"The MCP server returned an error, Sir: {str(e)[:150]}"
     return None
 
 
-def chat(text: str, session_id: str = "default", image_b64: str = "") -> str:
-    reply = chat_inner(text, session_id, image_b64)
+def chat_full(text: str, session_id: str = "default", image_b64: str = "") -> dict:
+    """Reply plus, when the message became a task, a summary of it so the page can follow it to the end."""
+    reply, task = chat_inner(text, session_id, image_b64)
     try:
         vault.log_turn(session_id, text, reply)
     except Exception as e:
         log.error("Vault write failed: %s", e)
-    return reply
+    return {"response": reply, "task": task}
+
+
+def chat(text: str, session_id: str = "default", image_b64: str = "") -> str:
+    return chat_full(text, session_id, image_b64)["response"]
 
 
 def handle_build_command(text: str, session_id: str) -> str | None:
@@ -364,34 +410,105 @@ def handle_build_command(text: str, session_id: str) -> str | None:
     return "On it, Sir. The build is running in its own project folder. Say 'build status' to check."
 
 
-def chat_inner(text: str, session_id: str, image_b64: str) -> str:
+def ask_ai(system: str, user: str, image_b64: str = "", max_tokens: int = 2000) -> str | None:
+    """One answer from the AI models for a task, with its own system prompt. Tries every cloud model."""
+    messages = [{"role": "user", "content": user}]
+    if image_b64:
+        return (call_gemini(messages, image_b64, system, max_tokens)
+                or call_freellm(messages, image_b64=image_b64, system=system, max_tokens=max_tokens, timeout=90))
+    return (call_freellm(messages, system=system, max_tokens=max_tokens, timeout=90)
+            or call_gemini(messages, system=system, max_tokens=max_tokens))
+
+
+def make_image_file(prompt: str) -> str:
+    if not FREELLM_KEY:
+        raise RuntimeError("The AI gateway isn't configured, so I can't create images.")
+    return media_gen.generate_image(FREELLM_URL, FREELLM_KEY, prompt, MEDIA_DIR)
+
+
+def make_video_file(prompt: str) -> str:
+    if not FREELLM_KEY:
+        raise RuntimeError("The AI gateway isn't configured, so I can't create videos.")
+    try:
+        return media_gen.generate_video(FREELLM_URL, FREELLM_KEY, prompt, MEDIA_DIR)
+    except urllib.error.HTTPError as e:
+        if e.code == 503:
+            raise RuntimeError("Video generation isn't set up on the AI gateway yet.") from e
+        raise
+
+
+def build_project(text: str) -> dict | None:
+    """Sandboxed Claude Code build. Only available on a PC with Claude Code and JARVIS_CHAT_BUILD=1."""
+    if os.getenv("JARVIS_CHAT_BUILD", "").strip() != "1" or not code_agent.code_agent_available():
+        return None
+    work_dir = Path(os.getenv("JARVIS_WORK_DIR", "data/work")).expanduser()
+    repo = Path(os.getenv("JARVIS_PROJECTS_DIR", str(work_dir / "jarvis-projects"))).expanduser()
+    remote = os.getenv("JARVIS_PROJECTS_REMOTE", "").strip()
+    return project_sandbox.run_project(
+        text, "", repo, remote, lambda t, folder: code_agent.run_code_task(t, FREELLM_URL, FREELLM_KEY, folder))
+
+
+def on_task_finished(task: dict) -> None:
+    """Write finished work into the memory vault so it is linked and remembered."""
+    outcome = (task.get("result") or "")[:300] if task["status"] == "done" else f"FAILED: {task.get('error', '')}"
+    vault.record_project(task["title"][:50], task["description"], outcome)
+    if task["status"] == "error":
+        vault.record_lesson(f"Task '{task['title'][:60]}' failed: {task.get('error', '')[:120]}")
+
+
+runner = TaskRunner(brain, ask_ai, lambda text: handle_assistant_commands(text), make_image_file, make_video_file,
+                    build_project, on_task_finished)
+CHAT_WAIT_SECONDS = 75
+
+
+def recent_context(session_id: str, turns: int = 6) -> str:
+    lines = []
+    for msg in get_history(session_id)[-turns:]:
+        if msg["role"] in ("user", "assistant"):
+            lines.append(f"{'User' if msg['role'] == 'user' else 'Jarvis'}: {str(msg['content'])[:400]}")
+    return "\n".join(lines)
+
+
+def task_summary(task: dict | None) -> dict | None:
+    if not task:
+        return None
+    return {"id": task["id"], "status": task["status"], "agent_id": task["agent_id"], "title": task["title"]}
+
+
+def task_reply(task: dict) -> str:
+    if task["status"] == "done":
+        return task["result"]
+    if task["status"] == "error":
+        return f"I couldn't finish that, Sir: {task.get('error') or 'unknown error'}\nYou can press Run again on the Dashboard."
+    return (f"I've put the {task['agent_id'].replace('_', ' ')} on it, Sir. It's still working, and I'll show the "
+            f"result here and on the Dashboard when it's done.")
+
+
+def chat_inner(text: str, session_id: str, image_b64: str) -> tuple[str, dict | None]:
     build_reply = handle_build_command(text, session_id)
     if build_reply:
-        return build_reply
+        return build_reply, None
     command_reply = handle_assistant_commands(text)
     if command_reply:
-        return command_reply
-    media = media_gen.match_media_intent(text)
-    if media:
-        return make_media(*media)
+        return command_reply, None
     if CLEAR_IMAGE_INTENT.search(text):
         session_images.pop(session_id, None)
-        return "Done, Sir. I've let go of that image."
+        return "Done, Sir. I've let go of that image.", None
     if image_b64:
         session_images[session_id] = image_b64
     else:
         image_b64 = session_images.get(session_id, "")
     history = get_history(session_id)
     memory = brain.remember(text, tags=["chat", session_id])
-    task = brain.dispatch_from_text(text)
+    task = brain.dispatch_from_text(text, recent_context(session_id))
     if task:
-        history.append({
-            "role": "system",
-            "content": (
-                f"Supervisor dispatch: task {task['id']} assigned to {task['agent_id']} "
-                f"with status {task['status']}."
-            ),
-        })
+        runner.start(task["id"], image_b64)
+        finished = runner.wait(task["id"], CHAT_WAIT_SECONDS) or task
+        reply = task_reply(finished)
+        history.append({"role": "user", "content": text})
+        history.append({"role": "assistant", "content": reply})
+        brain.remember(reply[:300], tags=["assistant", session_id])
+        return reply, task_summary(finished)
     if memory and int(memory.get("count", 1)) > 1:
         history.append({
             "role": "system",
@@ -418,17 +535,11 @@ def chat_inner(text: str, session_id: str, image_b64: str) -> str:
     if not response:
         response = call_ollama(history)
     if not response:
-        if task:
-            response = (
-                f"I logged that for the {task['agent_id']} agent, Sir. "
-                f"Task {task['id']} is pending while the model connection is unavailable."
-            )
-        else:
-            response = "I'm experiencing connectivity issues, Sir. All models (FreeLLM, Ollama, Gemini) are unavailable."
+        response = "I'm experiencing connectivity issues, Sir. All models (FreeLLM, Ollama, Gemini) are unavailable."
 
     history.append({"role": "assistant", "content": response})
     brain.remember(response, tags=["assistant", session_id])
-    return response
+    return response, None
 
 
 class TaskCreate(BaseModel):
@@ -522,10 +633,10 @@ async def api_chat(request: Request):
     if not text:
         return {"error": "No text"}
 
-    response = await asyncio.get_event_loop().run_in_executor(
-        None, chat, text, session, image
+    result = await asyncio.get_event_loop().run_in_executor(
+        None, chat_full, text, session, image
     )
-    return {"response": response, "dashboard": brain.dashboard()}
+    return {"response": result["response"], "task": result["task"], "dashboard": live_dashboard()}
 
 
 @app.post("/api/code")
@@ -578,9 +689,48 @@ async def api_project_status(job_id: str, request: Request):
     return project_sandbox.jobs.get(job_id, {"status": "unknown"})
 
 
+def live_dashboard() -> dict:
+    data = brain.dashboard()
+    data["connectors"] = connectors.status_list(settings)
+    return data
+
+
 @app.get("/api/dashboard")
 async def api_dashboard():
-    return brain.dashboard()
+    return live_dashboard()
+
+
+@app.get("/api/tasks/{task_id}")
+async def api_task(task_id: str):
+    task = brain.get_task(task_id)
+    return task if task else JSONResponse({"error": "Task not found"}, status_code=404)
+
+
+@app.post("/api/tasks/{task_id}/retry")
+async def api_task_retry(task_id: str):
+    task = brain.requeue_task(task_id)
+    if not task:
+        return JSONResponse({"error": "Task not found or still running"}, status_code=404)
+    runner.start(task_id)
+    return {"task": task}
+
+
+@app.delete("/api/tasks/{task_id}")
+async def api_task_delete(task_id: str):
+    return {"deleted": brain.delete_task(task_id)}
+
+
+@app.get("/api/connectors")
+async def api_connector_status():
+    return {"connectors": connectors.status_list(settings)}
+
+
+@app.post("/api/connectors/{connector_id}/test")
+async def api_connector_test(connector_id: str):
+    try:
+        return await asyncio.get_event_loop().run_in_executor(None, connectors.test, settings, connector_id, vault)
+    except KeyError:
+        return JSONResponse({"error": "Unknown connector"}, status_code=404)
 
 
 @app.get("/api/agents")
@@ -732,6 +882,10 @@ def send_owner_message(text: str) -> bool:
                               settings.get("whatsapp_owner"))
     if not (token and phone_id and owner):
         return False
+    base = os.getenv("JARVIS_PUBLIC_URL", "").strip().rstrip("/") or (
+        "https://" + os.getenv("RAILWAY_PUBLIC_DOMAIN", "").strip() if os.getenv("RAILWAY_PUBLIC_DOMAIN") else "")
+    if base:  # make /media/... links tappable in WhatsApp
+        text = re.sub(r"(?<![\w/])/media/", base + "/media/", text)
     try:
         whatsapp.send_text(token, phone_id, owner, text)
         return True
@@ -741,7 +895,14 @@ def send_owner_message(text: str) -> bool:
 
 
 def handle_whatsapp_message(text: str) -> None:
-    send_owner_message(chat(text, "whatsapp-owner"))
+    """Answer on WhatsApp. If the request became a long task, send the result when it finishes."""
+    result = chat_full(text, "whatsapp-owner")
+    send_owner_message(result["response"])
+    task = result["task"]
+    if task and task["status"] in ("pending", "running"):
+        finished = runner.wait(task["id"], 900)
+        if finished and finished["status"] in ("done", "error"):
+            send_owner_message(task_reply(finished))
 
 
 @app.get("/webhook/whatsapp")
@@ -817,6 +978,9 @@ async def api_settings_test(request: Request):
         return denied
     what = (await request.json()).get("what", "")
     loop = asyncio.get_event_loop()
+    if what in ("github", "mcp"):
+        entry = await loop.run_in_executor(None, connectors.test, settings, what, vault)
+        return {"ok": entry["status"] == "connected", "detail": entry["detail"]}
     try:
         if what == "email":
             items = await loop.run_in_executor(None, lambda: integrations.fetch_unread(
@@ -858,6 +1022,8 @@ def memory_sync_loop() -> None:
 @app.on_event("startup")
 async def start_background_jobs():
     threading.Thread(target=memory_sync_loop, daemon=True).start()
+    threading.Thread(target=runner.loop, daemon=True).start()
+    threading.Thread(target=connectors.recheck_loop, daemon=True, args=(settings, vault)).start()
     threading.Thread(target=notifier.run_loop, daemon=True, args=(
         settings, send_owner_message, Path(DATA_DIR) / "notifier_seen.json", local_tz)).start()
 

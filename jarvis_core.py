@@ -50,6 +50,13 @@ class Task:
     due_at: str | None = None
     source: str = "chat"
     logs: list[str] = field(default_factory=list)
+    result: str = ""
+    media: list[str] = field(default_factory=list)
+    error: str = ""
+    context: str = ""
+    attempts: int = 0
+    started_at: str | None = None
+    finished_at: str | None = None
 
 
 @dataclass
@@ -101,6 +108,15 @@ ROUTING_KEYWORDS = {
 }
 
 
+TASK_VERBS = {
+    "create", "make", "build", "fix", "schedule", "remind", "send", "write", "draft", "generate", "design",
+    "track", "review", "check", "pay", "prepare", "plan", "find", "research", "summarize", "summarise",
+    "analyze", "analyse", "translate", "book", "organize", "organise", "update", "add", "post", "publish",
+    "calculate", "compare", "list", "compose", "produce", "develop", "implement", "deploy", "audit",
+    "draw", "paint", "illustrate", "sketch", "animate", "render",
+}
+
+
 class JsonStore:
     def __init__(self, root: Path):
         self.root = root
@@ -128,6 +144,7 @@ class JsonStore:
 class JarvisBrain:
     def __init__(self, data_dir: str | Path = "data"):
         self.store = JsonStore(Path(data_dir))
+        self.task_lock = RLock()
         self._ensure_defaults()
 
     def _ensure_defaults(self) -> None:
@@ -226,6 +243,7 @@ class JarvisBrain:
         agent_id: str | None = None,
         due_at: str | None = None,
         source: str = "chat",
+        context: str = "",
     ) -> dict[str, Any]:
         assigned_agent = agent_id or self.route_agent(f"{title} {description}")
         task = Task(
@@ -236,26 +254,84 @@ class JarvisBrain:
             due_at=due_at,
             source=source,
             logs=[f"{now_iso()} Assigned to {assigned_agent}."],
+            context=context[:4000],
         )
-        tasks = self.tasks()
         task_data = asdict(task)
-        tasks.append(task_data)
-        self.store.write("tasks.json", tasks)
+        with self.task_lock:
+            tasks = self.tasks()
+            tasks.append(task_data)
+            self.store.write("tasks.json", tasks[-300:])
         self.log("task_created", f"{task.title} -> {assigned_agent}", assigned_agent, task.id)
         return task_data
 
     def update_task(self, task_id: str, status: str, note: str = "") -> dict[str, Any] | None:
-        tasks = self.tasks()
-        for task in tasks:
-            if task["id"] == task_id:
-                task["status"] = status
-                task["updated_at"] = now_iso()
-                if note:
-                    task.setdefault("logs", []).append(f"{now_iso()} {note}")
-                self.store.write("tasks.json", tasks)
-                self.log("task_updated", f"{task['title']} -> {status}", task["agent_id"], task_id)
-                return task
+        with self.task_lock:
+            tasks = self.tasks()
+            for task in tasks:
+                if task["id"] == task_id:
+                    task["status"] = status
+                    task["updated_at"] = now_iso()
+                    if note:
+                        task.setdefault("logs", []).append(f"{now_iso()} {note}")
+                    self.store.write("tasks.json", tasks)
+                    self.log("task_updated", f"{task['title']} -> {status}", task["agent_id"], task_id)
+                    return task
         return None
+
+    def get_task(self, task_id: str) -> dict[str, Any] | None:
+        return next((t for t in self.tasks() if t["id"] == task_id), None)
+
+    def claim_task(self, task_id: str, worker: str = "server") -> dict[str, Any] | None:
+        """Atomically move a pending task to running. Returns None if someone else already has it."""
+        with self.task_lock:
+            tasks = self.tasks()
+            for task in tasks:
+                if task["id"] == task_id:
+                    if task["status"] != "pending":
+                        return None
+                    task.update(status="running", updated_at=now_iso(), started_at=now_iso(), error="",
+                                attempts=int(task.get("attempts", 0)) + 1)
+                    task.setdefault("logs", []).append(f"{now_iso()} {worker} started the task.")
+                    self.store.write("tasks.json", tasks)
+                    self.log("task_started", task["title"], task["agent_id"], task_id)
+                    return task
+        return None
+
+    def finish_task(self, task_id: str, status: str, result: str = "", media: list[str] | None = None,
+                    error: str = "") -> dict[str, Any] | None:
+        with self.task_lock:
+            tasks = self.tasks()
+            for task in tasks:
+                if task["id"] == task_id:
+                    task.update(status=status, updated_at=now_iso(), finished_at=now_iso(),
+                                result=result, media=media or [], error=error)
+                    task.setdefault("logs", []).append(
+                        f"{now_iso()} {'Finished' if status == 'done' else 'Failed: ' + error[:120]}")
+                    self.store.write("tasks.json", tasks)
+                    self.log("task_" + status, task["title"], task["agent_id"], task_id)
+                    return task
+        return None
+
+    def requeue_task(self, task_id: str) -> dict[str, Any] | None:
+        with self.task_lock:
+            tasks = self.tasks()
+            for task in tasks:
+                if task["id"] == task_id and task["status"] != "running":
+                    task.update(status="pending", updated_at=now_iso(), error="", result="", media=[],
+                                started_at=None, finished_at=None)
+                    task.setdefault("logs", []).append(f"{now_iso()} Queued to run again.")
+                    self.store.write("tasks.json", tasks)
+                    return task
+        return None
+
+    def delete_task(self, task_id: str) -> bool:
+        with self.task_lock:
+            tasks = self.tasks()
+            kept = [t for t in tasks if t["id"] != task_id]
+            if len(kept) == len(tasks):
+                return False
+            self.store.write("tasks.json", kept)
+            return True
 
     def upsert_connector(self, connector: dict[str, Any]) -> dict[str, Any]:
         connectors = self.connectors()
@@ -278,31 +354,27 @@ class JarvisBrain:
         return safe_connector
 
     def should_create_task(self, text: str) -> bool:
+        """True only when the message is a request ("create a poster", "can you write ..."), not a statement
+        that merely contains a verb ("this is the example of the poster I want to make")."""
         normalized = normalize_text(text)
-        intent_words = [
-            "create",
-            "make",
-            "build",
-            "fix",
-            "schedule",
-            "remind",
-            "send",
-            "write",
-            "track",
-            "review",
-            "check",
-            "pay",
-            "prepare",
-        ]
-        return any(re.search(rf"\b{word}\b", normalized) for word in intent_words)
+        previous = None
+        while previous != normalized:  # peel off polite lead-ins, e.g. "ok jarvis can you please ..."
+            previous = normalized
+            normalized = re.sub(
+                r"^(please|jarvis|hey|ok|okay|now|just|go ahead and|go and|can you|could you|would you|will you|"
+                r"i want you to|i need you to|i would like you to|i want to|i need to|i d like to|i would like to|"
+                r"help me|let s|lets)\b\s*", "", normalized)
+        first = normalized.split(" ", 1)[0] if normalized else ""
+        return first in TASK_VERBS
 
-    def dispatch_from_text(self, text: str) -> dict[str, Any] | None:
+    def dispatch_from_text(self, text: str, context: str = "") -> dict[str, Any] | None:
         if not self.should_create_task(text):
             return None
         first_line = text.strip().splitlines()[0]
         title = first_line[:90] or "New task"
-        agent_id = self.route_agent(text)
-        task = self.create_task(title=title, description=text, agent_id=agent_id)
+        routing_text = f"{text} {context[-300:]}" if len(text.split()) < 5 else text
+        agent_id = self.route_agent(routing_text)
+        task = self.create_task(title=title, description=text, agent_id=agent_id, context=context)
         self.log("dispatch", f"Supervisor dispatched request to {agent_id}.", "supervisor", task["id"])
         return task
 

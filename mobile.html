@@ -91,6 +91,19 @@ color:var(--cyan);border-radius:6px;font-size:11px}
 .agent span,.task span,.log,.memory,.connector span{font-size:11px;color:#8ba6b5;line-height:1.4}
 .status-pill{display:inline-block;margin-top:6px;padding:2px 6px;border-radius:999px;background:#0b2c1d;
 color:var(--green);font-size:10px;text-transform:uppercase}
+.pill{display:inline-block;margin-left:6px;padding:1px 8px;border-radius:999px;font-size:10px;letter-spacing:.5px;text-transform:uppercase;vertical-align:middle;background:#222;color:#aaa}
+.pill.running,.pill.pending,.pill.configured{background:#3a3000;color:#ffd24a}
+.pill.done,.pill.connected{background:#0b2c1d;color:#4ade80}
+.pill.error{background:#3a1010;color:#ff8a8a}
+.pill.not_configured{background:#1d2630;color:#8ba6b5}
+.task-result{margin-top:8px;padding:8px;background:#0b1118;border-radius:6px;font-size:12px;color:var(--text);line-height:1.5;white-space:pre-wrap;word-break:break-word;max-height:280px;overflow:auto}
+.task-result.task-error{color:#ff8a8a}
+.task-media img{max-width:100%;border-radius:8px;margin-top:8px}
+.spin{display:inline-block;width:10px;height:10px;border:2px solid #35c2ff;border-top-color:transparent;border-radius:50%;animation:spin 1s linear infinite;vertical-align:-1px;margin-right:6px}
+@keyframes spin{to{transform:rotate(360deg)}}
+.connector-top{display:flex;align-items:center;gap:6px}
+.connector-top button{margin-left:auto;padding:3px 10px;background:#101820;border:1px solid #27384a;color:var(--text);border-radius:6px;font-size:11px;cursor:pointer}
+.connector a{color:var(--cyan);font-size:11px;margin-left:8px}
 .task-actions{display:flex;gap:6px;margin-top:8px}
 .task-actions button{flex:1;padding:6px;background:#101820;border:1px solid #27384a;color:var(--text);
 border-radius:6px;font-size:11px}
@@ -307,6 +320,7 @@ async function callServer(text, imageB64){
   });
   const data = await r.json();
   if(data.dashboard) renderDashboard(data.dashboard);
+  if(data.task && (data.task.status === 'pending' || data.task.status === 'running')) watchTask(data.task.id);
   return data.response || data.error || 'No response';
 }
 
@@ -449,25 +463,19 @@ function renderDashboard(data){
   `).join('') || '<div class="log">No agents configured.</div>';
 
   const tasks = (data.tasks || []).slice().reverse();
-  document.getElementById('taskList').innerHTML = tasks.map(task => `
-    <div class="task">
-      <strong>${escapeHtml(task.title)}</strong>
-      <span>${escapeHtml(task.agent_id)} | ${escapeHtml(task.status)} | ${formatDate(task.updated_at)}</span>
-      <span>${escapeHtml(task.description || '')}</span>
-      <div class="task-actions">
-        <button onclick="setTaskStatus('${task.id}','running')">Run</button>
-        <button onclick="setTaskStatus('${task.id}','done')">Done</button>
-        <button onclick="setTaskStatus('${task.id}','error')">Error</button>
-      </div>
-    </div>
-  `).join('') || '<div class="log">No tasks yet. Ask JARVIS to build, write, schedule, review, or track something.</div>';
+  document.getElementById('taskList').innerHTML = tasks.map(taskCard).join('')
+    || '<div class="log">No tasks yet. Ask JARVIS to build, write, schedule, review, or track something.</div>';
 
   document.getElementById('connectorList').innerHTML = (data.connectors || []).map(connector => `
     <div class="connector">
-      <strong>${escapeHtml(connector.name)}</strong>
-      <span>${escapeHtml(connector.status)} - ${escapeHtml(connector.notes || '')}</span>
+      <div class="connector-top"><strong>${escapeHtml(connector.name)}</strong>
+        <span class="pill ${escapeHtml(connector.status)}">${escapeHtml(connector.status.replace('_', ' '))}</span>
+        <button onclick="testConnector('${escapeHtml(connector.id)}', this)" ${connector.status === 'not_configured' ? 'disabled style="opacity:.4"' : ''}>Test</button></div>
+      <span>${escapeHtml(connector.detail || '')}</span><br>
+      <span>${escapeHtml(connector.notes || '')}</span>
+      ${connector.status === 'not_configured' ? `<br><a href="${apiBase()}/settings" target="_blank">Set up on the Settings page</a>` : ''}
     </div>
-  `).join('') || '<div class="log">No MCP connectors recorded.</div>';
+  `).join('') || '<div class="log">No connectors.</div>';
 
   document.getElementById('memoryList').innerHTML = (data.memory || []).slice().reverse().map(memory => `
     <div class="memory">${escapeHtml(memory.text)}<br><span>seen ${memory.count || 1}x | ${formatDate(memory.updated_at)}</span></div>
@@ -476,19 +484,80 @@ function renderDashboard(data){
   document.getElementById('logList').innerHTML = (data.logs || []).slice().reverse().map(log => `
     <div class="log">${formatDate(log.created_at)} | ${escapeHtml(log.agent_id)} | ${escapeHtml(log.event)}<br>${escapeHtml(log.detail)}</div>
   `).join('') || '<div class="log">No logs yet.</div>';
+  keepRefreshing(data);
 }
 
-async function setTaskStatus(id, status){
-  try{
-    await fetch(apiBase() + '/api/tasks/' + id, {
-      method: 'PATCH',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({status, note: 'Updated from dashboard'})
-    });
-    loadDashboard();
-  }catch(e){
-    addMsg('system', 'Could not update task: ' + e.message);
+function taskCard(task){
+  const media = (task.media || []).map(f =>
+    `<a href="${apiBase()}/media/${encodeURIComponent(f)}" target="_blank"><img src="${apiBase()}/media/${encodeURIComponent(f)}" alt="Result"></a>`).join('');
+  let body = '';
+  if(task.status === 'done'){
+    const text = String(task.result || '').replace(/\/media\/\S+/g, '').trim();
+    body = `<div class="task-result">${escapeHtml(text)}</div><div class="task-media">${media}</div>`;
+  }else if(task.status === 'error'){
+    body = `<div class="task-result task-error">${escapeHtml(task.error || 'Failed')}</div>`;
+  }else{
+    body = '<div class="task-result"><span class="spin"></span>Working on it...</div>';
   }
+  const running = task.status === 'running';
+  return `
+    <div class="task">
+      <strong>${escapeHtml(task.title)} <span class="pill ${escapeHtml(task.status)}">${escapeHtml(task.status)}</span></strong>
+      <span>${escapeHtml(task.agent_id)} | ${formatDate(task.updated_at)}</span>
+      ${body}
+      <div class="task-actions">
+        <button onclick="retryTask('${task.id}')" ${running ? 'disabled style="opacity:.4"' : ''}>Run again</button>
+        <button onclick="deleteTask('${task.id}')">Remove</button>
+      </div>
+    </div>`;
+}
+
+let refreshTimer = null;
+function keepRefreshing(data){
+  clearTimeout(refreshTimer);
+  const busy = (data.tasks || []).some(t => t.status === 'pending' || t.status === 'running');
+  if(busy) refreshTimer = setTimeout(() => loadDashboard(false), 3000);
+}
+
+async function retryTask(id){
+  try{ await fetch(apiBase() + '/api/tasks/' + id + '/retry', {method: 'POST'}); watchTask(id); loadDashboard(false); }
+  catch(e){ addMsg('system', 'Could not run the task again: ' + e.message); }
+}
+async function deleteTask(id){
+  try{ await fetch(apiBase() + '/api/tasks/' + id, {method: 'DELETE'}); loadDashboard(false); }
+  catch(e){ addMsg('system', 'Could not remove the task: ' + e.message); }
+}
+async function testConnector(id, btn){
+  const label = btn.textContent; btn.textContent = 'Testing...'; btn.disabled = true;
+  try{ await fetch(apiBase() + '/api/connectors/' + id + '/test', {method: 'POST', signal: AbortSignal.timeout(60000)}); }
+  catch(e){ addMsg('system', 'Connector test failed: ' + e.message); }
+  btn.textContent = label; btn.disabled = false;
+  loadDashboard(false);
+}
+
+// Follow a task started from chat until it finishes, then show the result in the chat.
+const watchedTasks = new Set();
+function watchTask(id){
+  if(watchedTasks.has(id)) return;
+  watchedTasks.add(id);
+  const started = Date.now();
+  const poll = async () => {
+    try{
+      const task = await (await fetch(apiBase() + '/api/tasks/' + id)).json();
+      if(task.status === 'done'){
+        watchedTasks.delete(id);
+        addMsg('jarvis', 'Finished, Sir.\n\n' + (task.result || ''));
+        loadDashboard(false); return;
+      }
+      if(task.status === 'error'){
+        watchedTasks.delete(id);
+        addMsg('system', "A task failed: " + (task.error || 'unknown error') + ". Press Run again on the Dashboard.");
+        loadDashboard(false); return;
+      }
+    }catch(e){}
+    if(Date.now() - started < 15 * 60 * 1000) setTimeout(poll, 3000); else watchedTasks.delete(id);
+  };
+  setTimeout(poll, 3000);
 }
 
 function escapeHtml(value){
