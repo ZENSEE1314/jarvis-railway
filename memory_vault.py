@@ -162,21 +162,30 @@ class Vault:
             self.dirty = True
             return "Not synced: possible secrets in " + ", ".join(flagged[:5])
         project_sandbox._git(self.root, "add", "-A")
-        if project_sandbox._git(self.root, "diff", "--cached", "--quiet").returncode == 0:
+        staged = project_sandbox._git(self.root, "diff", "--cached", "--quiet").returncode != 0
+        if staged:
+            commit = project_sandbox._git(self.root, "-c", "user.name=Jarvis", "-c", "user.email=jarvis@localhost",
+                                          "commit", "-q", "-m", "Jarvis memory update")
+            if commit.returncode != 0:
+                self.dirty = True
+                return f"Commit failed: {commit.stderr.strip()[:200]}"
+        elif not self._unpushed():
             return "Nothing new."
-        commit = project_sandbox._git(self.root, "-c", "user.name=Jarvis", "-c", "user.email=jarvis@localhost",
-                                      "commit", "-q", "-m", "Jarvis memory update")
-        if commit.returncode != 0:
-            self.dirty = True
-            return f"Commit failed: {commit.stderr.strip()[:200]}"
         auth = self._auth_args()
         project_sandbox._git(self.root, *auth, "pull", "--rebase", "-q", "origin", "main")
         push = project_sandbox._git(self.root, *auth, "push", "-q", "-u", "origin", "HEAD:main")
         if push.returncode != 0:
             self.dirty = True
             hint = "" if self.token else " Add a git access token on the Settings page."
-            return f"Committed, but push failed: {self._clean(push.stderr)[:200]}{hint}"
+            return f"Saved here, but the push to git failed: {self._clean(push.stderr)[:260]}{hint}"
         return "Memory synced to git."
+
+    def _unpushed(self) -> bool:
+        """True when this vault has commits that never reached the remote (for example after a failed push)."""
+        if project_sandbox._git(self.root, "rev-parse", "--verify", "-q", "HEAD").returncode != 0:
+            return False  # nothing committed at all
+        ahead = project_sandbox._git(self.root, "rev-list", "--count", "origin/main..HEAD")
+        return ahead.returncode != 0 or ahead.stdout.strip() not in ("0", "")
 
     def _encoded_token(self) -> str:
         return base64.b64encode(f"x-access-token:{self.token}".encode()).decode()
