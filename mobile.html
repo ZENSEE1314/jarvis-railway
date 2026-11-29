@@ -95,6 +95,14 @@ color:var(--green);font-size:10px;text-transform:uppercase}
 .task-actions button{flex:1;padding:6px;background:#101820;border:1px solid #27384a;color:var(--text);
 border-radius:6px;font-size:11px}
 
+.attach-chip{display:none;align-items:center;gap:10px;padding:8px 12px;background:var(--surface);border-top:1px solid #222}
+.attach-chip.show{display:flex}
+.attach-chip img{height:48px;width:48px;object-fit:cover;border-radius:8px}
+.attach-chip span{flex:1;font-size:12px;color:var(--dim)}
+.attach-chip button{background:none;border:1px solid #444;color:var(--text);border-radius:50%;width:28px;height:28px;font-size:14px;cursor:pointer}
+.drop-overlay{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:rgba(0,20,40,.85);
+color:var(--cyan);font-size:20px;letter-spacing:1px;z-index:50;border:3px dashed var(--cyan);pointer-events:none}
+.drop-overlay.show{display:flex}
 .input-area{padding:10px 12px;background:var(--surface);border-top:1px solid #222;
 display:flex;gap:8px;align-items:flex-end}
 .input-area textarea{flex:1;background:var(--card);border:1px solid #333;color:var(--text);
@@ -186,11 +194,18 @@ input[type=file]{display:none}
   </div>
 </div>
 
-<input type="file" id="camInput" accept="image/*" capture="environment" onchange="handlePhoto(event)">
+<input type="file" id="camInput" accept="image/*" capture="environment" onchange="handlePick(event)">
+<input type="file" id="fileInput" accept="image/*" onchange="handlePick(event)">
+<div class="drop-overlay" id="dropOverlay">Drop image to attach</div>
+<div class="attach-chip" id="attachChip">
+  <img id="attachThumb" alt="Attached image"><span>Image attached. Add your question, then press send.</span>
+  <button onclick="clearAttachment()" aria-label="Remove image">&#x2715;</button>
+</div>
 
 <div class="input-area">
   <button class="btn btn-mic" id="micBtn" onclick="toggleMic()">&#x1f3a4;</button>
-  <button class="btn btn-cam" onclick="document.getElementById('camInput').click()">&#x1f4f7;</button>
+  <button class="btn btn-cam" onclick="document.getElementById('camInput').click()" title="Take a photo">&#x1f4f7;</button>
+  <button class="btn btn-cam" onclick="document.getElementById('fileInput').click()" title="Attach an image">&#x1f4ce;</button>
   <textarea id="input" rows="1" placeholder="Ask JARVIS anything..."
     oninput="autoResize(this)" onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sendInput()}"></textarea>
   <button class="btn btn-send" onclick="sendInput()">&#x27A4;</button>
@@ -366,16 +381,21 @@ function formatText(t){
     .replace(/\n/g,'<br>');
 }
 
+const DEFAULT_PHOTO_PROMPT = 'Identify everything in this photo. What is each item, what is it for, how to use it?';
+let attachment = null; // {dataUrl, b64}
+
 async function sendInput(){
-  const text = inputEl.value.trim();
-  if(!text) return;
+  const typed = inputEl.value.trim();
+  if(!typed && !attachment) return;
+  const shot = attachment;
   inputEl.value = '';
   autoResize(inputEl);
-  await send(text);
+  clearAttachment();
+  await send(typed || DEFAULT_PHOTO_PROMPT, shot ? shot.b64 : undefined, shot ? shot.dataUrl : undefined);
 }
 
-async function send(text, imageB64){
-  addMsg('user', text);
+async function send(text, imageB64, imageSrc){
+  if(imageSrc) addImageMsg(text, imageSrc); else addMsg('user', text);
   setState('thinking', 'Processing...');
   orb.className = 'orb thinking';
   try{
@@ -483,25 +503,78 @@ function formatDate(value){
   return isNaN(d.getTime()) ? value : d.toLocaleString();
 }
 
-// ---- Camera ----
-function handlePhoto(event){
-  const file = event.target.files[0];
-  if(!file) return;
-  const reader = new FileReader();
-  reader.onload = function(e){
-    const full = e.target.result;
-    const b64 = full.split(',')[1];
-    const div = document.createElement('div');
-    div.className = 'msg user';
-    div.innerHTML = '<img src="'+full+'" style="max-width:200px"><br>What is this?';
-    chat.appendChild(div);
-    chat.scrollTop = chat.scrollHeight;
-    history.push({role:'user', text:'[Photo] What is this?', ts:Date.now()});
-    send('Identify everything in this photo. What is each item, what is it for, how to use it?', b64);
-  };
-  reader.readAsDataURL(file);
-  event.target.value = '';
+// ---- Images: pick, drag and drop, paste ----
+function addImageMsg(text, src){
+  const div = document.createElement('div');
+  div.className = 'msg user';
+  const img = document.createElement('img');
+  img.src = src; img.style.maxWidth = '200px';
+  div.appendChild(img);
+  div.appendChild(document.createElement('br'));
+  div.appendChild(document.createTextNode(text));
+  chat.appendChild(div);
+  chat.scrollTop = chat.scrollHeight;
+  history.push({role:'user', text:'[Photo] ' + text, ts:Date.now()});
+  localStorage.setItem('jarvis_hist2', JSON.stringify(history.slice(-80)));
 }
+
+function readImage(file){
+  return new Promise((resolve, reject) => {
+    if(!file || !file.type || !file.type.startsWith('image/')) return reject(new Error('That is not an image.'));
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      const scale = Math.min(1, 1280 / Math.max(img.width, img.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.width * scale); c.height = Math.round(img.height * scale);
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+      ctx.drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      const dataUrl = c.toDataURL('image/jpeg', 0.85);
+      resolve({dataUrl, b64: dataUrl.split(',')[1]});
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Could not read that image.')); };
+    img.src = url;
+  });
+}
+
+async function attachFile(file){
+  try{
+    attachment = await readImage(file);
+    document.getElementById('attachThumb').src = attachment.dataUrl;
+    document.getElementById('attachChip').classList.add('show');
+    inputEl.focus();
+  }catch(e){ addMsg('system', e.message, true); }
+}
+function clearAttachment(){
+  attachment = null;
+  document.getElementById('attachChip').classList.remove('show');
+}
+function handlePick(event){
+  const file = event.target.files[0];
+  event.target.value = '';
+  if(file) attachFile(file);
+}
+
+(function setupDrop(){
+  const overlay = document.getElementById('dropOverlay');
+  let depth = 0;
+  const hasFiles = e => e.dataTransfer && [...(e.dataTransfer.types || [])].includes('Files');
+  window.addEventListener('dragenter', e => { if(hasFiles(e)){ depth++; overlay.classList.add('show'); } });
+  window.addEventListener('dragleave', e => { if(hasFiles(e) && --depth <= 0){ depth = 0; overlay.classList.remove('show'); } });
+  window.addEventListener('dragover', e => { if(hasFiles(e)) e.preventDefault(); });
+  window.addEventListener('drop', e => {
+    if(!hasFiles(e)) return;
+    e.preventDefault(); depth = 0; overlay.classList.remove('show');
+    const file = [...e.dataTransfer.files].find(f => f.type.startsWith('image/'));
+    if(file) attachFile(file); else addMsg('system', 'Drop an image file.', true);
+  });
+  window.addEventListener('paste', e => {
+    const item = [...(e.clipboardData ? e.clipboardData.items : [])].find(i => i.type.startsWith('image/'));
+    if(item){ e.preventDefault(); attachFile(item.getAsFile()); }
+  });
+})();
 
 // ---- Voice ----
 function toggleMic(){

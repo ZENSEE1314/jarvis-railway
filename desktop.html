@@ -31,6 +31,14 @@ button{border:1px solid #17516b;background:#001520;color:var(--text);padding:0 1
 .calendar{display:grid;grid-template-columns:repeat(7,1fr);gap:4px}.day{min-height:52px;border:1px solid #10384e;background:#000d12;padding:5px;overflow:hidden}.day .num{font-size:10px;color:var(--muted)}.day.today{border-color:var(--acc);box-shadow:0 0 12px rgba(255,107,0,.24)}.event{font-size:9px;color:var(--acc2);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .log{font-size:10px;color:var(--muted);border-bottom:1px solid #062636;padding:6px 0}.controls{display:grid;gap:7px}.controls button{height:30px}.empty{font-size:11px;color:var(--muted);line-height:1.45}
 @media(max-width:1100px){.shell{grid-template-columns:150px 1fr}.right{display:none}.top{grid-column:1/3}}@media(max-width:760px){.shell{display:flex;flex-direction:column;overflow:auto}.left{display:none}.center{display:flex;flex-direction:column}.reactor{min-height:160px}.msg{max-width:94%}}
+.attach-chip{display:none;align-items:center;gap:10px;padding:8px 12px}
+.attach-chip.show{display:flex}
+.attach-chip img{height:48px;width:48px;object-fit:cover;border-radius:8px}
+.attach-chip span{flex:1;font-size:12px;opacity:.7}
+.attach-chip button{background:none;border:1px solid #567;color:inherit;border-radius:50%;width:26px;height:26px;cursor:pointer}
+.drop-overlay{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:rgba(0,20,40,.85);
+color:#35c2ff;font-size:22px;letter-spacing:1px;z-index:50;border:3px dashed #35c2ff;pointer-events:none}
+.drop-overlay.show{display:flex}
 </style>
 </head>
 <body>
@@ -48,7 +56,10 @@ button{border:1px solid #17516b;background:#001520;color:var(--text);padding:0 1
   <main class="center">
     <div class="reactor"></div>
     <div id="chat" class="chatlog"></div>
+    <div class="attach-chip" id="attachChip"><img id="attachThumb" alt="Attached image"><span>Image attached. Add your question, then press SEND.</span><button onclick="clearAttachment()" aria-label="Remove image">&#x2715;</button></div>
     <div class="composer">
+      <input type="file" id="fileInput" accept="image/*" style="display:none" onchange="handlePick(event)">
+      <button class="icon" title="Attach an image (or drag and drop, or paste)" onclick="document.getElementById('fileInput').click()">IMG</button>
       <button class="icon" title="Voice input" onclick="listen()">MIC</button>
       <button class="icon" title="Speak last reply" onclick="speakLast()">SAY</button>
       <textarea id="input" placeholder="Talk normally. Example: open my work folder, schedule meeting tomorrow, write a post, fix the website bug..."></textarea>
@@ -61,6 +72,7 @@ button{border:1px solid #17516b;background:#001520;color:var(--text);padding:0 1
     <div class="panel"><h2>LOGS</h2><div id="logs"></div></div>
   </aside>
 </div>
+<div class="drop-overlay" id="dropOverlay">Drop image to attach</div>
 <script>
 const chat = document.getElementById('chat');
 const input = document.getElementById('input');
@@ -95,12 +107,67 @@ function isLikelySelfEcho(heard){
   return overlap > 0.72;
 }
 
-async function sendText(text){
+const DEFAULT_PHOTO_PROMPT = 'Identify everything in this photo. What is each item, what is it for, how to use it?';
+let attachment = null; // {dataUrl, b64}
+
+function addImageMsg(text, src){
+  const div = document.createElement('div');
+  div.className = 'msg user';
+  const img = document.createElement('img');
+  img.src = src; img.style.maxWidth = '240px'; img.style.borderRadius = '8px';
+  div.appendChild(img); div.appendChild(document.createElement('br')); div.appendChild(document.createTextNode(text));
+  chat.appendChild(div); chat.scrollTop = chat.scrollHeight;
+}
+function readImage(file){
+  return new Promise((resolve, reject) => {
+    if(!file || !file.type || !file.type.startsWith('image/')) return reject(new Error('That is not an image.'));
+    const url = URL.createObjectURL(file), img = new Image();
+    img.onload = () => {
+      const scale = Math.min(1, 1280 / Math.max(img.width, img.height));
+      const c = document.createElement('canvas'); c.width = Math.round(img.width * scale); c.height = Math.round(img.height * scale);
+      const ctx = c.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height); ctx.drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      const dataUrl = c.toDataURL('image/jpeg', 0.85);
+      resolve({dataUrl, b64: dataUrl.split(',')[1]});
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Could not read that image.')); };
+    img.src = url;
+  });
+}
+async function attachFile(file){
+  try{
+    attachment = await readImage(file);
+    document.getElementById('attachThumb').src = attachment.dataUrl;
+    document.getElementById('attachChip').classList.add('show');
+    input.focus();
+  }catch(e){ addMsg('system', e.message); }
+}
+function clearAttachment(){ attachment = null; document.getElementById('attachChip').classList.remove('show'); }
+function handlePick(event){ const f = event.target.files[0]; event.target.value = ''; if(f) attachFile(f); }
+(function setupDrop(){
+  const overlay = document.getElementById('dropOverlay'); let depth = 0;
+  const hasFiles = e => e.dataTransfer && [...(e.dataTransfer.types || [])].includes('Files');
+  window.addEventListener('dragenter', e => { if(hasFiles(e)){ depth++; overlay.classList.add('show'); } });
+  window.addEventListener('dragleave', e => { if(hasFiles(e) && --depth <= 0){ depth = 0; overlay.classList.remove('show'); } });
+  window.addEventListener('dragover', e => { if(hasFiles(e)) e.preventDefault(); });
+  window.addEventListener('drop', e => {
+    if(!hasFiles(e)) return; e.preventDefault(); depth = 0; overlay.classList.remove('show');
+    const f = [...e.dataTransfer.files].find(x => x.type.startsWith('image/'));
+    if(f) attachFile(f); else addMsg('system', 'Drop an image file.');
+  });
+  window.addEventListener('paste', e => {
+    const item = [...(e.clipboardData ? e.clipboardData.items : [])].find(i => i.type.startsWith('image/'));
+    if(item){ e.preventDefault(); attachFile(item.getAsFile()); }
+  });
+})();
+
+async function sendText(text, shot){
   text = String(text || '').trim(); if(!text) return;
-  addMsg('user', text); addMsg('jarvis', 'Thinking...');
+  if(shot) addImageMsg(text, shot.dataUrl); else addMsg('user', text);
+  addMsg('jarvis', 'Thinking...');
   const thinking = chat.lastChild;
   try{
-    const r = await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text})});
+    const r = await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(shot ? {text, image: shot.b64} : {text})});
     const data = await r.json();
     let reply = data.response || data.error || 'No response';
     if(conversationActive && !data.error){
@@ -113,9 +180,11 @@ async function sendText(text){
   }catch(e){thinking.innerHTML = '<div class="tag">J.A.R.V.I.S.</div>Error: '+esc(e.message);}
 }
 async function send(){
-  const text = input.value.trim(); if(!text) return;
-  input.value = '';
-  await sendText(text);
+  const typed = input.value.trim();
+  if(!typed && !attachment) return;
+  const shot = attachment;
+  input.value = ''; clearAttachment();
+  await sendText(typed || DEFAULT_PHOTO_PROMPT, shot);
 }
 input.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();send();}});
 
