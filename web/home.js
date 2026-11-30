@@ -244,66 +244,104 @@
   function showInterim(text, final) {
     const el = $('#homeReply'); el.classList.toggle('interim', !final); el.textContent = text;
   }
-  function startListening() {
-    if (!SR) { toast('Voice input needs Chrome or Safari. You can type instead.', 4500); return; }
-    if (listening) return;
-    stopSpeaking(); Music.stop();
-    finalText = '';
+
+  // Listening session. While your finger is down Jarvis keeps listening, even through pauses, and only sends
+  // when you let go. (The phone's recogniser stops itself after a short silence, so it is restarted.)
+  let holding = false, interimTail = '', silenceTimer = null, sessionActive = false, maxHoldTimer = null;
+  const MAX_HOLD_MS = 90000, TAP_FIRST_WORD_MS = 7000, TAP_SILENCE_MS = 1800;
+
+  function armSilence(ms) { clearTimeout(silenceTimer); silenceTimer = setTimeout(stopListening, ms); }
+
+  function startInstance() {
     recognition = new SR();
     recognition.lang = navigator.language || 'en-US';
-    recognition.interimResults = true; recognition.continuous = false;
-    recognition.onstart = () => { listening = true; Orb.setState('listening'); showInterim('Listening...'); updateHint(); };
+    recognition.interimResults = true; recognition.continuous = true;
+    recognition.onstart = () => { listening = true; Orb.setState('listening'); updateHint(); if (!finalText && !interimTail) showInterim('Listening...'); };
     recognition.onresult = (e) => {
       let interim = '';
       for (let i = e.resultIndex; i < e.results.length; i++) {
         const r = e.results[i];
         if (r.isFinal) finalText += r[0].transcript + ' '; else interim += r[0].transcript;
       }
+      interimTail = interim;
       showInterim((finalText + interim).trim() || 'Listening...');
+      if (!holding) armSilence(TAP_SILENCE_MS);          // tap mode: send after a natural pause
     };
     recognition.onerror = (e) => {
-      if (e.error === 'not-allowed' || e.error === 'service-not-allowed') toast('Allow the microphone to talk to Jarvis.', 5000);
+      if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { toast('Allow the microphone to talk to Jarvis.', 5000); holding = false; sessionActive = false; }
       else if (e.error !== 'no-speech' && e.error !== 'aborted') toast('Voice problem: ' + e.error, 4000);
     };
     recognition.onend = () => {
-      listening = false; updateHint();
-      const text = finalText.trim();
-      if (text) { voiceInitiated = true; showInterim(text, true); sendVoice(text); }
-      else { Orb.setState('idle'); showInterim(lastReply || ''); }
+      if (sessionActive && holding) { setTimeout(() => { if (sessionActive && holding) startInstance(); }, 150); return; }   // still holding: keep going
+      finishListening();
     };
-    try { recognition.start(); } catch (e) { listening = false; }
+    try { recognition.start(); } catch (e) { if (sessionActive && holding) setTimeout(() => { if (sessionActive && holding) startInstance(); }, 300); else finishListening(); }
   }
-  function stopListening() { if (recognition) { try { recognition.stop(); } catch (e) { /* already stopped */ } } }
+
+  function startListening() {
+    if (!SR) { toast('Voice input needs Chrome or Safari. You can type instead.', 4500); return; }
+    if (sessionActive) return;
+    stopSpeaking(); Music.stop();
+    finalText = ''; interimTail = '';
+    sessionActive = true;
+    clearTimeout(maxHoldTimer); maxHoldTimer = setTimeout(stopListening, MAX_HOLD_MS);
+    startInstance();
+  }
+  function stopListening() {
+    holding = false; clearTimeout(silenceTimer);
+    if (recognition) { try { recognition.stop(); } catch (e) { finishListening(); } } else finishListening();
+  }
+  function finishListening() {
+    clearTimeout(silenceTimer); clearTimeout(maxHoldTimer);
+    if (!sessionActive) return;
+    sessionActive = false; listening = false; holding = false; updateHint();
+    const text = (finalText + ' ' + interimTail).replace(/\s+/g, ' ').trim();
+    finalText = ''; interimTail = '';
+    if (text) { voiceInitiated = true; showInterim(text, true); sendVoice(text); }
+    else { Orb.setState('idle'); showInterim(lastReply || ''); }
+  }
   async function sendVoice(text) {
     const shot = typeof attachment !== 'undefined' ? attachment : null;
     if (shot && typeof clearAttachment === 'function') clearAttachment();
     await send(text, shot ? shot.b64 : undefined, shot ? shot.dataUrl : undefined);
   }
 
-  // ---------- orb touch: hold to talk, or tap to start and tap again to stop ----------
-  const stage = $('.orb-stage');
+  // ---------- touch: hold to talk (release sends), or tap to start and it sends after you pause / tap again ----------
   let pressAt = 0;
+  function pressStart(fromMic) {
+    if (!awake) { wake(fromMic); return; }
+    if (sessionActive) { stopListening(); return; }        // a second tap while listening sends what you said
+    holding = true; pressAt = Date.now();
+    startListening();
+  }
+  function pressEnd() {
+    if (!holding) return;
+    holding = false;
+    if (Date.now() - pressAt > 450) stopListening();       // you held it: release means send
+    else armSilence(TAP_FIRST_WORD_MS);                    // a quick tap: keep listening until you pause
+    updateHint();
+  }
+  const stage = $('.orb-stage');
   stage.addEventListener('pointerdown', (e) => {
     e.preventDefault();
-    if (!awake) { wake(); return; }
-    if (listening) { stopListening(); return; }
-    pressAt = Date.now();
-    startListening();
+    try { stage.setPointerCapture(e.pointerId); } catch (err) { /* older browsers */ }   // sliding off the orb keeps the hold
+    pressStart(false);
   });
-  const release = () => { if (listening && pressAt && Date.now() - pressAt > 450) stopListening(); pressAt = 0; };
-  stage.addEventListener('pointerup', release);
-  stage.addEventListener('pointercancel', release);
-  stage.addEventListener('pointerleave', release);
+  stage.addEventListener('pointerup', pressEnd);
+  stage.addEventListener('pointercancel', pressEnd);
+  stage.addEventListener('contextmenu', (e) => e.preventDefault());       // a long press must not open a menu
   const mic = $('#micBtn');
   if (mic) {
     mic.removeAttribute('onclick');
-    mic.addEventListener('pointerdown', (e) => { e.preventDefault(); if (!awake) wake(true); if (listening) { stopListening(); return; } pressAt = Date.now(); startListening(); });
-    ['pointerup', 'pointercancel'].forEach((ev) => mic.addEventListener(ev, release));
+    mic.addEventListener('pointerdown', (e) => { e.preventDefault(); try { mic.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ } pressStart(true); });
+    mic.addEventListener('pointerup', pressEnd);
+    mic.addEventListener('pointercancel', pressEnd);
+    mic.addEventListener('contextmenu', (e) => e.preventDefault());
   }
   function updateHint() {
     const h = $('#orbHint');
     h.classList.toggle('pulse', !awake);
-    h.textContent = !awake ? 'Tap to wake Jarvis' : listening ? 'Listening... release to send' : supportsVoice ? 'Hold to talk' : 'Type below to talk';
+    h.textContent = !awake ? 'Tap to wake Jarvis' : sessionActive ? (holding ? 'Listening... release to send' : 'Listening... tap to send') : supportsVoice ? 'Hold to talk' : 'Type below to talk';
   }
 
   // ---------- the home cards ----------
@@ -337,7 +375,7 @@
       const edit = $('#wxEdit'); if (edit) edit.onclick = () => { $('#wxForm').hidden = !$('#wxForm').hidden; };
     }
     const save = $('#wxSave'), geo = $('#wxGeo');
-    if (save) save.onclick = () => { prefs.city = $('#wxCity').value.trim(); prefs.lat = prefs.lon = null; savePrefs(); const c = $('#cfgCity'); if (c) c.value = prefs.city; refreshHome(); };
+    if (save) save.onclick = () => { prefs.city = $('#wxCity').value.trim(); prefs.lat = prefs.lon = null; savePrefs(); const c = $('#cfgCity'); if (c) c.value = prefs.city; closeSheet(); refreshHome(); };
     if (geo) geo.onclick = useMyLocation;
   }
   function renderSchedule(b) {
@@ -355,13 +393,48 @@
     const rows = (t.recent || []).slice(0, 4).map((r) => '<div class="trow"><span>' + (iconFor[r.status] || '•') + '</span><span>' + esc(r.title) + '</span></div>').join('');
     el.innerHTML = '<h3>TASKS <button id="tasksOpen">open</button></h3><div class="tcounts">' + count('pending', 'Pending') + count('running', 'Working') +
       count('done', 'Done') + count('error', 'Failed') + '</div>' + (rows || '<div class="muted">No tasks yet. Ask me for something.</div>');
-    $('#tasksOpen').onclick = () => { showView('dashboard'); if (typeof loadDashboard === 'function') loadDashboard(false); };
+    $('#tasksOpen').onclick = () => { closeSheet(); showView('dashboard'); if (typeof loadDashboard === 'function') loadDashboard(false); };
   }
-  function renderHome(b) { briefing = b; renderWeather(b); renderSchedule(b); renderTasks(b); if (b && b.greeting) $('#homeGreeting').textContent = b.greeting; }
+  function setTile(id, value, sub, tone) {
+    const el = $(id); if (!el) return;
+    const v = el.querySelector('.tv'); v.textContent = value; v.className = 'tv' + (tone ? ' ' + tone : '');
+    el.querySelector('.ts').textContent = sub;
+  }
+  function renderTiles(b) {
+    const w = b && b.weather;
+    if (w) setTile('#tileWeather', w.icon + ' ' + w.temp + '°', w.condition + ' · H' + w.high + ' L' + w.low + (w.rain_chance != null ? ' · ☔' + w.rain_chance + '%' : ''));
+    else setTile('#tileWeather', '📍', (b && b.weather_error) ? 'Tap to set your city' : 'Tap to set your city', 'warn');
+    const ev = b && b.events;
+    if (ev == null) setTile('#tileSchedule', '—', 'Calendar not connected');
+    else {
+      const next = ev.filter((e) => !e.past);
+      if (!ev.length) setTile('#tileSchedule', 'Clear', 'Nothing today', 'good');
+      else if (!next.length) setTile('#tileSchedule', 'Done', 'No more events today', 'good');
+      else setTile('#tileSchedule', next[0].time, next[0].title + (next.length > 1 ? ' +' + (next.length - 1) + ' more' : ''));
+    }
+    const t = b && b.tasks;
+    if (!t) setTile('#tileTasks', '—', "Can't reach Jarvis", 'bad');
+    else {
+      const active = t.pending + t.running;
+      setTile('#tileTasks', t.error ? t.error + ' failed' : active ? active + ' active' : t.done + ' done',
+        (t.error ? active + ' active · ' : '') + t.done + ' done' + (!t.error && active ? ' · ' + active + ' pending' : ''), t.error ? 'bad' : active ? 'warn' : 'good');
+    }
+  }
+  function openSheet(cardId) {
+    ['cardWeather', 'cardSchedule', 'cardTasks'].forEach((id) => { document.getElementById(id).hidden = id !== cardId; });
+    $('#sheet').hidden = false;
+    const form = $('#wxForm'); if (form && cardId === 'cardWeather') form.hidden = false;
+  }
+  function closeSheet() { $('#sheet').hidden = true; }
+  document.querySelectorAll('.tile').forEach((t) => { t.onclick = () => openSheet(t.dataset.card); });
+  $('#sheetClose').onclick = closeSheet;
+  $('#sheet').addEventListener('click', (e) => { if (e.target.id === 'sheet') closeSheet(); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeSheet(); });
+  function renderHome(b) { briefing = b; renderWeather(b); renderSchedule(b); renderTasks(b); renderTiles(b); if (b && b.greeting) $('#homeGreeting').textContent = b.greeting; }
   let refreshing = false;
   async function refreshHome() {
     if (refreshing) return; refreshing = true;
-    try { renderHome(await fetchBriefing()); } catch (e) { renderTasks(null); } finally { refreshing = false; }
+    try { renderHome(await fetchBriefing()); } catch (e) { renderTasks(null); renderTiles(null); } finally { refreshing = false; }
   }
   function useMyLocation() {
     if (!navigator.geolocation) { toast('This browser can\'t share your location.'); return; }
