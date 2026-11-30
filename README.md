@@ -325,3 +325,42 @@ Google Drive and Docs are not supported.
 
 Tests: `python -m unittest tests.test_assistant tests.test_engine` (needs `pip install httpx`).
 
+## WhatsApp by QR code
+
+On `/settings`, press **Link WhatsApp**, then on your phone open WhatsApp, Settings, Linked devices, Link a
+device, and scan the code. After that, message yourself (the "Message yourself" chat) to command Jarvis; it
+answers there. Photos work too, and proactive updates arrive in the same chat.
+
+- Jarvis reads only your own "Message yourself" chat, never other people's or groups' messages, and only
+  sends replies there.
+- It is **unofficial** (the WhatsApp Web protocol through the Baileys library). WhatsApp can restrict or ban
+  numbers that use unofficial tools, so a spare number is safest.
+- The link is kept in `data/wa_auth`. Without a persistent volume you scan again after each deploy.
+- It needs Node.js. The Docker image includes it (`whatsapp_bridge/`, packages installed from the lockfile).
+- The official Meta API route (below it on the Settings page) still works and is ban-safe.
+
+## The Jarvis app (orb, voice, weather, notifications)
+
+Open `/app` on your phone. It's an installable web app: in Chrome choose "Install app" / "Add to Home
+Screen"; on iPhone use Share, "Add to Home Screen" (notifications need iOS 16.4 or newer and the installed app).
+
+- **Home:** a live orb. **Tap it once** to wake Jarvis (browsers only allow sound after a tap): you get a short
+  power-up sound and a spoken briefing: the time, the weather, what's left on your calendar, and which tasks
+  finished, failed or are still running. **Hold the orb to talk** and release to send, or tap it to start and tap
+  again to stop. Or type in the bar at the bottom. Jarvis speaks his replies (switch with the Voice chip).
+- **Cards:** weather (set a city or use your location), today's schedule, and tasks (pending, working, done, failed).
+  They refresh every minute and after every message.
+- **Notifications:** press the bell chip. Jarvis sends a notification when a task finishes or fails, and for new
+  email and meetings starting soon when proactive updates are on. If the app is open in front of you it doesn't
+  buzz the phone as well.
+- **Music:** Jarvis plays his own synthesized power-up sound. The Iron Man music is copyrighted and not included;
+  in the settings gear you can choose a music file of your own. It stays on your phone and plays as the intro.
+- **Weather** comes from Open-Meteo (free, no key). Voice input needs a browser with speech recognition
+  (Chrome, Edge, Safari).
+- **Locked by default once `JARVIS_ADMIN_TOKEN` is set:** the API (chat, dashboard, briefing, settings) needs your
+  Jarvis key, which is that same token. The app asks for it once and keeps it on the phone. Without a token set,
+  the API is open to anyone who has the address.
+
+Push keys are created on first run and kept in the data folder; without a persistent volume you re-enable
+notifications after each deploy. To keep them stable, set `JARVIS_VAPID_PRIVATE_PEM`.
+

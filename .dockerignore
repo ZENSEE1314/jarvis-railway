@@ -1,0 +1,5 @@
+node_modules
+.git
+data
+wa_auth
+__pycache__

@@ -147,7 +147,7 @@ class RunnerTests(unittest.TestCase):
 class ChatFlowTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.client = TestClient(server.app)
+        cls.client = TestClient(server.app, headers={"authorization": "Bearer admin-secret"})
 
     def setUp(self):
         self.calls = []
@@ -272,7 +272,7 @@ class McpAndConnectorTests(unittest.TestCase):
             self.assertEqual(entry["status"], "connected")
             self.assertIn("1 tool", entry["detail"])
             self.assertEqual(entry["name"], "Fake")
-            api = TestClient(server.app).post("/api/connectors/mcp/test").json()
+            api = TestClient(server.app, headers={"authorization": "Bearer admin-secret"}).post("/api/connectors/mcp/test").json()
             self.assertEqual(api["status"], "connected")
             st.update({"mcp_token": "bad-token"})
             self.assertEqual(connectors.test(st, "mcp")["status"], "error")
@@ -298,7 +298,7 @@ class McpAndConnectorTests(unittest.TestCase):
             st.update({"github_token": None, "imap_host": None, "imap_user": None, "imap_password": None})
 
     def test_dashboard_has_live_connectors(self):
-        data = TestClient(server.app).get("/api/dashboard").json()
+        data = TestClient(server.app, headers={"authorization": "Bearer admin-secret"}).get("/api/dashboard").json()
         ids = [c["id"] for c in data["connectors"]]
         self.assertEqual(ids, ["email", "calendar", "google", "github", "whatsapp", "mcp", "memory"])
         self.assertEqual(next(c for c in data["connectors"] if c["id"] == "memory")["status"], "configured")
