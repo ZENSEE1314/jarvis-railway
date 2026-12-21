@@ -511,7 +511,7 @@ def chat_inner(text: str, session_id: str, image_b64: str) -> tuple[str, dict | 
     else:
         image_b64 = session_images.get(session_id, "")
     history = get_history(session_id)
-    memory = brain.remember(text, tags=["chat", session_id])
+    memory = brain.remember(text, tags=["chat", session_id]) if re.match(r"\s*(remember|note that|save this)\b", text, re.I) else None
     task = brain.dispatch_from_text(text, recent_context(session_id))
     if task:
         runner.start(task["id"], image_b64)
@@ -519,7 +519,6 @@ def chat_inner(text: str, session_id: str, image_b64: str) -> tuple[str, dict | 
         reply = task_reply(finished)
         history.append({"role": "user", "content": text})
         history.append({"role": "assistant", "content": reply})
-        brain.remember(reply[:300], tags=["assistant", session_id])
         return reply, task_summary(finished)
     if memory and int(memory.get("count", 1)) > 1:
         history.append({
@@ -550,7 +549,6 @@ def chat_inner(text: str, session_id: str, image_b64: str) -> tuple[str, dict | 
         response = "I'm experiencing connectivity issues, Sir. All models (FreeLLM, Ollama, Gemini) are unavailable."
 
     history.append({"role": "assistant", "content": response})
-    brain.remember(response, tags=["assistant", session_id])
     return response, None
 
 
