@@ -19,6 +19,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
+from agent_loop import run_agent
 from mark_tools import handle_mark_tool
 from pc_jarvis import DEFAULT_SERVER, DEFAULT_WORK_DIR, JarvisApi, PcActions, poll_once
 
@@ -392,6 +393,17 @@ class DesktopHandler(BaseHTTPRequestHandler):
                 response(self, 200, {"response": local_reply, "local": True, "mode": "offline"})
                 return
 
+            # Agent loop on this PC: the free gateway model calls PC tools,
+            # sees results, verifies, then answers. Falls through to the
+            # Railway chat when no gateway key is configured locally.
+            if os.getenv("FREELLM_API_KEY"):
+                agent = run_agent(text, self.state.actions.work_dir)
+                if agent["ok"] and agent["reply"]:
+                    self.state.brain.log_chat(text, agent["reply"], "agent")
+                    response(self, 200, {"response": agent["reply"], "local": True,
+                                         "mode": "agent", "steps": agent["steps"]})
+                    return
+
             memory_matches = self.state.brain.search(text, limit=3)
             memory_context = ""
             if memory_matches:
@@ -407,7 +419,6 @@ class DesktopHandler(BaseHTTPRequestHandler):
                     )
                 else:
                     ai_text = "The online model is unavailable. I saved this to my local brain and can still handle PC actions, notes, memory, files, and reminders."
-            self.state.brain.remember(ai_text, "assistant")
             self.state.brain.log_chat(text, ai_text, "online")
             response(self, 200, {"response": ai_text, "local": False, "mode": "online", "dashboard": data.get("dashboard")})
             return
