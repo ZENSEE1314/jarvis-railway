@@ -1,7 +1,8 @@
 # JARVIS one-click updater (MARK XXXIX).
 # Zen's real JARVIS lives at C:\Users\Zen See\jarvis\JARVIS.ps1
 # (= %USERPROFILE%\JARVIS). This updates THAT folder in place:
-# preserves JARVIS.ps1, the existing UI, and .env; overlays new backend
+# preserves .env + memory/tasks; installs new MARK XXXIX UI + worker launcher
+# (old JARVIS.ps1/UI kept as JARVIS-old.ps1/desktop-old.html; full backup zip first)
 # code/skills; backs up first; shortcut keeps his exact launch command.
 $ErrorActionPreference = "Stop"
 $InstallDir = Join-Path $HOME "JARVIS"
@@ -43,10 +44,18 @@ if ($stage) {
         Expand-Archive $zip -DestinationPath $tmp
         $stage = (Get-ChildItem $tmp -Directory | Select-Object -First 1).FullName
     }
-    # Overlay backend code + skills. Preserve: JARVIS.ps1, .env, existing UI.
+    # Overlay code + skills + NEW UI. Preserve only .env (keys) and his
+    # data folders (brain/memory, jarvis_tasks, uploads - not in the ZIP).
+    # Old launcher/UI are kept as *-old copies; preserving them was why
+    # the queue worker + task timing bars never appeared.
     New-Item -ItemType Directory -Force $InstallDir | Out-Null
-    $preserve = @("JARVIS.ps1", ".env")
-    if ($existing) { $preserve += @("desktop.html", "mobile.html", "settings.html") }
+    foreach ($old in @("JARVIS.ps1", "desktop.html")) {
+        $srcOld = Join-Path $InstallDir $old
+        if (Test-Path $srcOld) {
+            Copy-Item $srcOld (Join-Path $InstallDir ($old -replace '\.', '-old.')) -Force
+        }
+    }
+    $preserve = @(".env")
     Get-ChildItem $stage -Recurse -File | ForEach-Object {
         $rel = $_.FullName.Substring($stage.Length).TrimStart("\")
         if ($preserve -contains $_.Name -and (Test-Path (Join-Path $InstallDir $rel))) {
@@ -59,12 +68,10 @@ if ($stage) {
     }
 }
 
-# If no JARVIS.ps1 existed, create launcher so shortcut command works.
+# Launcher MUST run the new desktop app (task worker + memory + UI).
 $launcher = Join-Path $InstallDir "JARVIS.ps1"
-if (-not (Test-Path $launcher)) {
-    Set-Content $launcher '& "$PSScriptRoot\run_desktop_jarvis.ps1"'
-    Write-Host "Created JARVIS.ps1 launcher."
-}
+Set-Content $launcher '& "$PSScriptRoot\run_desktop_jarvis.ps1"'
+Write-Host "JARVIS.ps1 now launches the updated MARK XXXIX (old kept as JARVIS-old.ps1)."
 
 # --- Python check ---
 if (-not (Get-Command py -ErrorAction SilentlyContinue) -and
@@ -88,6 +95,6 @@ foreach ($linkPath in @((Join-Path $desktop "JARVIS.lnk"),
 }
 
 Write-Host ""
-Write-Host "Done. Updated in place: $InstallDir (UI + .env preserved)"
+Write-Host "Done. Updated in place: $InstallDir (.env + memory/tasks preserved)"
 Write-Host "Launching JARVIS..."
 Start-Process powershell.exe -ArgumentList $LaunchArgs -WorkingDirectory $InstallDir
