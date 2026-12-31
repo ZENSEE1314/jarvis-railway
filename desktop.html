@@ -60,7 +60,8 @@ button:hover{border-color:var(--pri);color:var(--pri)}
 .drawer.open{transform:none}.drawer h2{color:var(--pri);letter-spacing:3px;font-size:15px;margin:2px 0 14px}
 .drawer .close{float:right}.row{border:1px solid #10384e;padding:10px;margin-bottom:8px;background:#000d12}
 .row b{color:var(--white);font-size:13px}.row span{display:block;color:var(--dim);font-size:11px;margin-top:3px;line-height:1.45}
-.st{float:right;font-size:10px;letter-spacing:1px}.st.connected{color:var(--green)}.st.configured{color:var(--acc)}.st.not_configured,.st.error{color:var(--red)}
+.st{float:right;font-size:10px;letter-spacing:1px}.st.connected{color:var(--green)}.st.checking{color:var(--pri)}
+.skel{opacity:.55;animation:skel 1.1s ease-in-out infinite alternate}@keyframes skel{from{opacity:.35}to{opacity:.7}}.st.configured{color:var(--acc)}.st.not_configured,.st.error{color:var(--red)}
 .drawer label{display:block;font-size:11px;color:var(--dim);margin:10px 0 4px;letter-spacing:1px}
 .drawer input,.drawer select{width:100%;background:#000d12;border:1px solid #174257;color:var(--white);padding:9px}
 .drawer .save{width:100%;margin-top:14px;border-color:var(--pri);color:var(--pri)}
@@ -148,7 +149,7 @@ function renderCalendar(){
 renderCalendar();
 
 async function weather(){try{
-  const r=await fetch('https://api.open-meteo.com/v1/forecast?latitude=1.13&longitude=104.05&current=temperature_2m,weather_code');
+  const r=await fetch('https://api.open-meteo.com/v1/forecast?latitude=1.13&longitude=104.05&current=temperature_2m,weather_code',{signal:AbortSignal.timeout?AbortSignal.timeout(4000):undefined});
   const d=await r.json(),c=d.current||{};
   const names={0:'Clear',1:'Mostly clear',2:'Partly cloudy',3:'Overcast',45:'Fog',51:'Drizzle',53:'Drizzle',55:'Drizzle',61:'Rain',63:'Rain',65:'Heavy rain',80:'Showers',81:'Showers',95:'Thunderstorm'};
   $('weather').textContent=(names[c.weather_code]||'Batam')+'  '+(c.temperature_2m!=null?c.temperature_2m.toFixed(1)+'°C':'');
@@ -182,15 +183,20 @@ async function applyUpdate(){$('updatetext').textContent='Updating, only changed
     $('updatetext').textContent=d.ok?('Updated '+d.downloaded+' files. Close JARVIS and open JARVIS.bat again to restart.'):('Update failed: '+(d.error||'unknown'));
   }catch(e){$('updatetext').textContent='Update failed: '+e;}}
 checkUpdate();setInterval(checkUpdate,1800000);
-async function loadHealth(){try{const d=await(await fetch('/api/health')).json();
+let healthBusy=false,systemBusy=false,dashBusy=false;
+async function loadHealth(){if(healthBusy)return;healthBusy=true;
+ try{const d=await fetchJson('/api/health',null,4000);
   $('statusline').textContent='Railway '+(d.status||'online')+' | Model '+(d.model||'local');
- }catch(e){$('statusline').textContent='Local mode';}}
-async function loadSystem(){try{const d=await(await fetch('/api/system')).json();
+ }catch(e){$('statusline').textContent='Local mode';}finally{healthBusy=false;}}
+async function loadSystem(){if(systemBusy)return;systemBusy=true;
+ try{const d=await fetchJson('/api/system',null,4000);
   const bar=(label,v)=>'<div class="bar"><label><span>'+label+'</span><span>'+(v==null?'N/A':v+'%')+'</span></label><div class="track"><div class="fill'+(v>80?' hot':'')+'" style="width:'+(v||0)+'%"></div></div></div>';
   $('system').innerHTML=bar('CPU',d.cpu)+bar('MEM',d.mem)+bar('DISK',d.disk)+bar('GPU',d.gpu);
   $('uptime').textContent='NET '+(d.net||'—')+' · PROC '+(d.procs||'—');
- }catch(e){}}
-async function loadDashboard(){try{dashboard=await(await fetch('/api/dashboard')).json();renderDashboard();}catch(e){}}
+ }catch(e){}finally{systemBusy=false;}}
+async function loadDashboard(){if(dashBusy)return;dashBusy=true;   // no pile-up when Railway is slow
+ try{dashboard=await fetchJson('/api/dashboard',null,5000);renderDashboard();}
+ catch(e){}finally{dashBusy=false;}}
 const STATUS={waiting:['WAITING INPUT','waiting'],pending:['QUEUED','queued'],queued:['QUEUED','queued'],needed:['QUEUED','queued'],running:['IN PROCESS','running'],done:['COMPLETE','done'],complete:['COMPLETE','done'],failed:['FAILED','failed'],error:['FAILED','failed']};
 const dur=s=>{s=Math.max(0,Math.round(s||0));const m=Math.floor(s/60);return m?m+'m '+(s%60)+'s':s+'s';};
 function taskCard(t){const st=STATUS[String(t.status||'').toLowerCase()]||[String(t.status||'').toUpperCase(),'queued'];
@@ -210,36 +216,76 @@ function renderDashboard(){if(!dashboard)return;
 
 
 /* Toolbar buttons OPEN panels to see/set things. They never send a chat
-   command and never read anything aloud. Voice is chat replies only. */
-let voiceOn=true;
-function closePanel(){$('drawer').classList.remove('open');}
-async function openPanel(name){
+   command and never read anything aloud. Voice is chat replies only.
+   Performance: a click renders instantly (skeleton or cached rows) and
+   never waits on the network; real checks refresh behind the panel. */
+let voiceOn=true,panelName='',panelSeq=0,lastPanelClick=0,connectorCache=null,connectorPoll=null,waTimer=null;
+function closePanel(){$('drawer').classList.remove('open');panelName='';clearTimeout(connectorPoll);clearTimeout(waTimer);}
+async function fetchJson(url,opts,ms){
+  const ctl=new AbortController();const timer=setTimeout(()=>ctl.abort(),ms||4000);
+  try{const r=await fetch(url,Object.assign({},opts||{},{signal:ctl.signal}));return await r.json();}
+  finally{clearTimeout(timer);}}
+const skeleton=n=>Array.from({length:n||5},()=>'<div class="row skel"><b>&nbsp;</b><span>&nbsp;</span></div>').join('');
+function connectorRow(c){
+  const st=c.checking?'CHECKING':String(c.status||'').replace('_',' ').toUpperCase();
+  return '<div class="row" id="crow-'+esc(c.id)+'"><span class="st '+esc(c.checking?'checking':c.status)+'">'+esc(st)+'</span><b>'+esc(c.name)+'</b><span>'+esc(c.notes)+'</span><span>'+esc(c.detail||'')+(c.stale&&c.checked_at?' (last checked '+esc(fmt(c.checked_at))+')':'')+'</span><button onclick="testConnector(\''+esc(c.id)+'\',this)">Test</button> <button onclick="openPanel(\'settings\')">Set up</button></div>';}
+function renderConnectors(list){
+  $('drawerbody').innerHTML='<div class="row" id="ghbox"><b>GitHub + GitHub MCP</b><span>One click. Saved login on this PC is reused.</span><button onclick="oauthStart(\'github\')">Link GitHub</button></div>'
+    +'<div class="row" id="gmbox"><b>Gmail</b><span>One click. Saved login on this PC is reused.</span><button onclick="oauthStart(\'gmail\')">Link Gmail</button></div>'
+    +'<div class="row" id="wabox"><b>WhatsApp QR</b><span>Loading…</span></div>'
+    +(list?list.map(connectorRow).join(''):skeleton(6));}
+async function refreshConnectors(seq,tries){
+  try{const d=await fetchJson('/api/connectors',null,4000);
+    if(seq!==panelSeq||panelName!=='connectors')return;
+    connectorCache=d.connectors||[];
+    const wa=$('wabox'),waHtml=wa?wa.innerHTML:'';
+    renderConnectors(connectorCache);
+    if(waHtml&&$('wabox'))$('wabox').innerHTML=waHtml;
+    const busy=connectorCache.some(c=>c.checking||c.stale);
+    if(busy&&(tries||0)<10){clearTimeout(connectorPoll);
+      connectorPoll=setTimeout(()=>refreshConnectors(seq,(tries||0)+1),1200);}
+  }catch(e){/* keep cached/skeleton rows; panel never blanks on a slow check */}}
+async function openPanel(name){  // body renders synchronously; no await before first paint
+  const now=Date.now();
+  if(name===panelName&&$('drawer').classList.contains('open')&&now-lastPanelClick<400)return; // debounce double-clicks
+  lastPanelClick=now;panelName=name;const seq=++panelSeq;
   const titles={connectors:'CONNECTORS',email:'EMAIL',dashboard:'DASHBOARD',settings:'SETTINGS',float:'FLOAT / VOICE',restart:'RESTART'};
   $('drawertitle').textContent=titles[name]||name.toUpperCase();
-  $('drawerbody').innerHTML='<div class="empty">Loading…</div>';
-  $('drawer').classList.add('open');
+  $('drawer').classList.add('open');            // instant: before any network
+  if(name==='connectors'){
+    renderConnectors(connectorCache);            // cached rows or skeleton, same frame
+    refreshConnectors(seq,0);loadWhatsApp(seq);  // parallel, behind the panel
+  }else if(name==='float'){
+    $('drawerbody').innerHTML='<div class="row"><b>Float window</b><span>Small Jarvis window that stays on top of your work.</span><button onclick="toggleFloat()">Open float window</button></div>'
+      +'<div class="row"><b>Voice replies</b><span>Jarvis speaks chat answers aloud. Buttons never speak.</span><button onclick="setVoice(!voiceOn);this.textContent=voiceOn?\'Voice: ON\':\'Voice: OFF\'">Voice: '+(voiceOn?'ON':'OFF')+'</button></div>'
+      +'<div class="row"><b>Microphone</b><span>Wake word: say “Jarvis …”</span><button onclick="toggleMic();panelName=\'\';openPanel(\'float\')">'+(micOn?'Mic: ON':'Mic: OFF')+'</button></div>';
+  }else if(name==='restart'){
+    $('drawerbody').innerHTML='<div class="row"><b>Restart Jarvis UI</b><span>Reloads this window. Tasks and memory are saved and stay.</span><button onclick="location.reload()">Restart now</button></div>'
+      +'<div class="row"><b>Full restart</b><span>Close this window, then double-click JARVIS.bat — it updates and relaunches.</span></div>';
+  }else{
+    $('drawerbody').innerHTML=skeleton(name==='settings'?6:4);
+    loadPanel(name,seq);                         // async fill, click already answered
+  }
+}
+async function loadPanel(name,seq){
+  const alive=()=>seq===panelSeq&&panelName===name;
   try{
-    if(name==='connectors'){
-      const d=await(await fetch('/api/connectors')).json();
-      $('drawerbody').innerHTML='<div class="row" id="ghbox"><b>GitHub + GitHub MCP</b><span>One click. Saved login on this PC is reused.</span><button onclick="oauthStart(\'github\')">Link GitHub</button></div>'
-        +'<div class="row" id="gmbox"><b>Gmail</b><span>One click. Saved login on this PC is reused.</span><button onclick="oauthStart(\'gmail\')">Link Gmail</button></div>'
-        +'<div class="row" id="wabox"><b>WhatsApp QR</b><span>Loading…</span></div>'
-        +(d.connectors||[]).map(c=>'<div class="row"><span class="st '+esc(c.status)+'">'+esc(c.status.replace('_',' ')).toUpperCase()+'</span><b>'+esc(c.name)+'</b><span>'+esc(c.notes)+'</span><span>'+esc(c.detail||'')+'</span><button onclick="testConnector(\''+esc(c.id)+'\',this)">Test</button> <button onclick="openPanel(\'settings\')">Set up</button></div>').join('');
-      loadWhatsApp();
-    }else if(name==='email'){
-      const d=await(await fetch('/api/email')).json();
+    if(name==='email'){
+      const d=await fetchJson('/api/email',null,7000);if(!alive())return;
       if(!d.configured){$('drawerbody').innerHTML='<div class="row"><b>Email not set up yet</b><span>Add IMAP host, user and app password in Settings, then come back here to see unread mail.</span><button onclick="openPanel(\'settings\')">Open Settings</button></div>';}
       else if(d.error){$('drawerbody').innerHTML='<div class="row"><b>Could not read email</b><span>'+esc(d.error)+'</span><button onclick="openPanel(\'settings\')">Check Settings</button></div>';}
       else{$('drawerbody').innerHTML='<div class="empty" style="margin-bottom:8px">'+(d.emails||[]).length+' unread</div>'+((d.emails||[]).map(m=>'<div class="row"><b>'+esc(m.subject)+'</b><span>'+esc(m.from)+' · '+esc(m.date)+'</span></div>').join('')||'<div class="empty">No unread email.</div>');}
     }else if(name==='dashboard'){
-      await loadDashboard();await loadSystem();
-      const ts=(dashboard&&dashboard.tasks)||[];
-      const count=st=>ts.filter(t=>String(t.status||'').toLowerCase()===st).length;
-      $('drawerbody').innerHTML='<div class="row"><b>Tasks</b><span>Running '+count('running')+' · Queued '+(count('queued')+count('pending'))+' · Waiting '+count('waiting')+' · Complete '+count('done')+' · Failed '+count('failed')+'</span></div>'
-        +'<div class="row"><b>System</b><span>'+esc($('system').innerText||'')+'</span><span>'+esc($('statusline').textContent)+'</span></div>'
-        +(ts.map(taskCard).join('')||'<div class="empty">No tasks yet.</div>');
+      const render=()=>{const ts=(dashboard&&dashboard.tasks)||[];
+        const count=st=>ts.filter(t=>String(t.status||'').toLowerCase()===st).length;
+        $('drawerbody').innerHTML='<div class="row"><b>Tasks</b><span>Running '+count('running')+' · Queued '+(count('queued')+count('pending'))+' · Waiting '+count('waiting')+' · Complete '+count('done')+' · Failed '+count('failed')+'</span></div>'
+          +'<div class="row"><b>System</b><span>'+esc($('system').innerText||'')+'</span><span>'+esc($('statusline').textContent)+'</span></div>'
+          +(ts.map(taskCard).join('')||'<div class="empty">No tasks yet.</div>');};
+      if(dashboard)render();                     // cached first, refresh behind
+      await Promise.all([loadDashboard(),loadSystem()]);if(alive())render();
     }else if(name==='settings'){
-      const d=await(await fetch('/api/settings')).json();const st=d.settings||{};
+      const d=await fetchJson('/api/settings',null,4000);if(!alive())return;
+      const st=d.settings||{};
       const field=(k,label,type)=>{const v=st[k]||{};return '<label>'+label+(v.secret?(v.set?' (saved — leave blank to keep)':' (not set)'):'')+'</label><input id="set_'+k+'" type="'+(type||(v.secret?'password':'text'))+'" value="'+(v.secret?'':esc(v.value||''))+'" autocomplete="off">';};
       $('drawerbody').innerHTML=
         field('imap_host','Email IMAP host (e.g. imap.gmail.com)')+field('imap_port','IMAP port','number')+field('imap_user','Email user')+field('imap_password','Email app password')
@@ -251,48 +297,53 @@ async function openPanel(name){
         +field('timezone','Timezone (e.g. Asia/Jakarta)')
         +'<label>Jarvis voice replies</label><select id="set_voice"><option value="on"'+(voiceOn?' selected':'')+'>On</option><option value="off"'+(!voiceOn?' selected':'')+'>Off</option></select>'
         +'<button class="save" onclick="saveSettings(this)">Save settings</button><div class="empty" id="setsaved"></div>';
-    }else if(name==='float'){
-      $('drawerbody').innerHTML='<div class="row"><b>Float window</b><span>Small Jarvis window that stays on top of your work.</span><button onclick="toggleFloat()">Open float window</button></div>'
-        +'<div class="row"><b>Voice replies</b><span>Jarvis speaks chat answers aloud. Buttons never speak.</span><button onclick="voiceOn=!voiceOn;this.textContent=voiceOn?\'Voice: ON\':\'Voice: OFF\'">Voice: '+(voiceOn?'ON':'OFF')+'</button></div>'
-        +'<div class="row"><b>Microphone</b><span>Wake word: say “Jarvis …”</span><button onclick="toggleMic();openPanel(\'float\')">'+(micOn?'Mic: ON':'Mic: OFF')+'</button></div>';
-    }else if(name==='restart'){
-      $('drawerbody').innerHTML='<div class="row"><b>Restart Jarvis UI</b><span>Reloads this window. Tasks and memory are saved and stay.</span><button onclick="location.reload()">Restart now</button></div>'
-        +'<div class="row"><b>Full restart</b><span>Close this window, then double-click JARVIS.bat — it updates and relaunches.</span></div>';
     }
-  }catch(e){$('drawerbody').innerHTML='<div class="row"><b>Could not load</b><span>'+esc(e.message)+'</span></div>';}
+  }catch(e){if(alive())$('drawerbody').innerHTML='<div class="row"><b>Could not load</b><span>'+esc(e.name==='AbortError'?'Timed out — try again.':e.message)+'</span><button onclick="panelName=\'\';openPanel(\''+name+'\')">Retry</button></div>';}
 }
+let oauthBusy={};
 async function oauthStart(svc){
+  if(oauthBusy[svc])return;oauthBusy[svc]=true;
   const box=$(svc==='github'?'ghbox':'gmbox');
-  const d=await(await fetch('/api/oauth/'+svc+'/start',{method:'POST'})).json();
-  box.innerHTML='<b>'+(svc==='github'?'GitHub':'Gmail')+' — '+esc(d.state)+'</b><span>'+esc(d.detail||'')+'</span>'
-    +(d.user_code?'<span style="font-size:22px;letter-spacing:3px">'+esc(d.user_code)+'</span>':'')
-    +(d.url?'<a href="'+esc(d.url)+'" target="_blank" rel="noopener"><button>Open '+(svc==='github'?'GitHub':'Google')+' login</button></a>':'')
-    +'<button onclick="oauthStart(\''+svc+'\')">Check again</button>';
-  if(d.state==='waiting')setTimeout(()=>oauthStart(svc),5000);
-  if(d.state==='connected')setTimeout(()=>openPanel('connectors'),800);}
-async function loadWhatsApp(){
-  try{const w=await(await fetch('/api/whatsapp/link')).json();const box=$('wabox');if(!box)return;
+  try{
+    const d=await fetchJson('/api/oauth/'+svc+'/start',{method:'POST'},6000);
+    if(!box||!document.body.contains(box))return;
+    box.innerHTML='<b>'+(svc==='github'?'GitHub':'Gmail')+' — '+esc(d.state)+'</b><span>'+esc(d.detail||'')+'</span>'
+      +(d.user_code?'<span style="font-size:22px;letter-spacing:3px">'+esc(d.user_code)+'</span>':'')
+      +(d.url?'<a href="'+esc(d.url)+'" target="_blank" rel="noopener"><button>Open '+(svc==='github'?'GitHub':'Google')+' login</button></a>':'')
+      +'<button onclick="oauthStart(\''+svc+'\')">Check again</button>';
+    if(d.state==='waiting')setTimeout(()=>oauthStart(svc),5000);
+    if(d.state==='connected')setTimeout(()=>{connectorCache=null;panelName='';openPanel('connectors');},800);
+  }catch(e){if(box)box.innerHTML='<b>'+(svc==='github'?'GitHub':'Gmail')+'</b><span>Timed out — click Link again.</span><button onclick="oauthStart(\''+svc+'\')">Link</button>';}
+  finally{oauthBusy[svc]=false;}}
+async function loadWhatsApp(seq){
+  try{const w=await fetchJson('/api/whatsapp/link',null,4000);const box=$('wabox');if(!box)return;
+    if(seq!==undefined&&seq!==panelSeq)return;
     box.innerHTML='<b>WhatsApp QR — '+esc(w.state)+'</b><span>'+esc(w.detail||w.unavailable||'')+'</span>'
       +(w.qr?'<img alt="WhatsApp QR" style="width:220px;height:220px;background:#fff" src="'+w.qr+'"><span>Phone: WhatsApp &gt; Settings &gt; Linked devices &gt; Link a device</span>':'')
       +(w.state==='connected'?'<button onclick="waAction(\'stop\',true)">Unlink</button>'
         :'<button onclick="waAction(\'start\')">Link by QR</button>');
-    if(w.state==='qr'||w.state==='starting')setTimeout(loadWhatsApp,3000);
+    clearTimeout(waTimer);
+    if(w.state==='qr'||w.state==='starting')waTimer=setTimeout(()=>loadWhatsApp(seq),3000);
   }catch(e){}}
 async function waAction(action,unlink){
-  await fetch('/api/whatsapp/link/'+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({unlink:!!unlink})});
-  loadWhatsApp();}
-async function testConnector(id,btn){btn.textContent='Testing…';
-  try{const d=await(await fetch('/api/connectors/'+encodeURIComponent(id)+'/test',{method:'POST'})).json();
-    btn.textContent=d.status==='connected'?'✓ Connected':'Test';openPanel('connectors');
-  }catch(e){btn.textContent='Test failed';}}
-async function saveSettings(btn){btn.textContent='Saving…';
+  try{await fetchJson('/api/whatsapp/link/'+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({unlink:!!unlink})},4000);}catch(e){}
+  loadWhatsApp(panelSeq);}
+async function testConnector(id,btn){
+  if(btn.disabled)return;btn.disabled=true;btn.textContent='Testing…';
+  try{const d=await fetchJson('/api/connectors/'+encodeURIComponent(id)+'/test',{method:'POST'},4000);
+    if(connectorCache)connectorCache=connectorCache.map(c=>c.id===id?d:c);
+    const row=$('crow-'+id);                      // update this row only — no panel reopen
+    if(row&&d.id)row.outerHTML=connectorRow(d);else btn.textContent='Test';
+  }catch(e){btn.disabled=false;btn.textContent='Test (timed out)';}}
+async function saveSettings(btn){if(btn.disabled)return;btn.disabled=true;btn.textContent='Saving…';
   const keys=['imap_host','imap_port','imap_user','imap_password','ics_url','github_token','whatsapp_owner','mcp_name','mcp_url','mcp_token','timezone'];
   const body={};keys.forEach(k=>{const el=$('set_'+k);if(el)body[k]=el.value;});
-  voiceOn=$('set_voice').value==='on';
-  try{const d=await(await fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})).json();
-    $('setsaved').textContent='Saved: '+((d.saved||[]).join(', ')||'no changes');
+  voiceOn=$('set_voice').value==='on';body.voice=voiceOn?'on':'off';
+  try{localStorage.setItem('jarvisVoice',body.voice);}catch(e){}
+  try{const d=await fetchJson('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)},4000);
+    $('setsaved').textContent='Saved: '+((d.saved||[]).join(', ')||'no changes');connectorCache=null;
   }catch(e){$('setsaved').textContent='Save failed: '+e.message;}
-  btn.textContent='Save settings';}
+  btn.disabled=false;btn.textContent='Save settings';}
 document.addEventListener('keydown',e=>{if(e.key==='Escape')closePanel();});
 
 function speak(text){if(!voiceOn)return;try{fetch('/api/speak',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:String(text).slice(0,600)})});}catch(e){}}
@@ -346,6 +397,30 @@ function handleFile(f){if(!f)return;$('filestate').textContent='Uploading: '+f.n
     requestAnimationFrame(frame);})();})();
 
 addLog('jarvis','MARK XXXIX online, sir. Try: open video folder · move mouse to 500 400 · list skills');
+/* Startup briefing: Jarvis talks on open. Async with a hard timeout, so
+   the window is usable instantly even if weather/email/Railway are down.
+   Text goes to the Activity Log; voice follows the voice on/off setting. */
+let briefingDone=false;
+async function startupBriefing(){
+  if(briefingDone)return;briefingDone=true;
+  try{voiceOn=localStorage.getItem('jarvisVoice')!=='off';}catch(e){}
+  const line=addLog('jarvis','Jarvis online\u2026');
+  const show=t=>{line.innerHTML='<span class="jarvis">Jarvis: '+esc(t)+'</span>';lastReply=t;speak(t);};
+  try{
+    const ctl=new AbortController();const timer=setTimeout(()=>ctl.abort(),9000);
+    const d=await(await fetch('/api/briefing',{signal:ctl.signal})).json();
+    clearTimeout(timer);
+    if(typeof d.voice_on==='boolean'){voiceOn=d.voice_on;
+      try{localStorage.setItem('jarvisVoice',voiceOn?'on':'off');}catch(e){}}
+    if(d.email&&d.email.unread){const b=$('mailbadge');b.textContent=d.email.unread;b.style.display='';}
+    show(d.text||'Jarvis online. What can I do for you today, sir?');
+  }catch(e){
+    const h=Number(new Intl.DateTimeFormat('en-GB',{hour:'numeric',hour12:false,timeZone:'Asia/Jakarta'}).format(new Date()));
+    const g=h>=5&&h<12?'Good morning':h>=12&&h<18?'Good afternoon':'Good evening';
+    show('Jarvis online. '+g+', sir. I could not load your briefing right now. What can I do for you today, sir?');
+  }
+}
+startupBriefing();
 loadHealth();loadDashboard();loadSystem();
 setInterval(loadDashboard,2000);setInterval(loadHealth,20000);setInterval(loadSystem,5000);
 startMic();

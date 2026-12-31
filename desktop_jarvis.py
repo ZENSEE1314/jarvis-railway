@@ -27,6 +27,8 @@ import desktop_control
 from instant_commands import parse_mouse, parse_open_target
 from mark_tools import handle_mark_tool, open_target
 import connectors as connector_status
+import weather as weather_service
+import startup_briefing
 import oauth_login
 import integrations
 from settings_store import Settings
@@ -602,7 +604,7 @@ class DesktopState:
         return "", False
 
     def dashboard(self) -> dict[str, Any]:
-        remote = self.api.request("GET", "/api/dashboard")
+        remote = self.api.request("GET", "/api/dashboard", timeout=3)
         if not isinstance(remote, dict) or remote.get("error"):
             remote = {"agents": [], "tasks": [], "memory": [], "logs": [], "connectors": [], "counts": {}}
         reminders = self.brain.reminders()
@@ -643,6 +645,34 @@ class DesktopState:
             "error": sum(1 for task in tasks if task.get("status") == "error"),
         }
         return remote
+
+    def briefing(self) -> dict[str, Any]:
+        """Startup briefing for the activity panel + voice (see
+        startup_briefing.py). Parallel + timed out, so opening Jarvis
+        never waits on weather/email/Railway. Email = headers only."""
+        st = self.settings
+
+        def email() -> Any:
+            if not (st.get("gmail_refresh_token") or
+                    (st.get("imap_host") and st.get("imap_user")
+                     and st.get("imap_password"))):
+                return None  # not set up yet
+            if st.get("gmail_refresh_token"):
+                return integrations.fetch_unread_oauth(
+                    st.get("imap_user"), oauth_login.gmail_access_token(st, timeout=5),
+                    limit=5, timeout=5)
+            return integrations.fetch_unread(
+                st.get("imap_host"), int(st.get("imap_port", "993") or 993),
+                st.get("imap_user"), st.get("imap_password"), limit=5, timeout=5)
+
+        result = startup_briefing.build_briefing(
+            weather_fn=lambda: weather_service.get_weather(
+                lat=1.13, lon=104.05, place="Batam"),
+            email_fn=email,
+            jobs_fn=self.dashboard)
+        result["voice_on"] = st.get("voice", "on").lower() not in (
+            "off", "0", "false", "no")
+        return result
 
     def execute_queued_task(self, task: dict[str, Any]) -> tuple[bool, str, str]:
         """Run one queued task. Returns (ok, result, error)."""
@@ -796,7 +826,10 @@ class DesktopHandler(BaseHTTPRequestHandler):
                     response(self, 200, {"status": "error", "error": str(exc)[:160]})
                 return
             if parsed.path == "/api/connectors":
-                response(self, 200, {"connectors": connector_status.status_list(self.state.settings)})
+                # Instant: cached status only. Real checks run behind it.
+                connector_status.refresh_async(self.state.settings)
+                response(self, 200, {"connectors": connector_status.status_list(self.state.settings),
+                                     "cached": True})
                 return
             if parsed.path == "/api/settings":
                 response(self, 200, {"settings": self.state.settings.public()})
@@ -826,15 +859,19 @@ class DesktopHandler(BaseHTTPRequestHandler):
                     return
                 try:
                     items = (integrations.fetch_unread_oauth(
-                        st.get("imap_user"), oauth_login.gmail_access_token(st))
+                        st.get("imap_user"), oauth_login.gmail_access_token(st, timeout=5),
+                        timeout=5)
                         if st.get("gmail_refresh_token") else
                         integrations.fetch_unread(
                         st.get("imap_host"), int(st.get("imap_port", "993") or 993),
-                        st.get("imap_user"), st.get("imap_password")))
+                        st.get("imap_user"), st.get("imap_password"), timeout=5))
                     response(self, 200, {"configured": True, "emails": items})
                 except Exception as exc:
                     response(self, 200, {"configured": True, "emails": [],
                                          "error": f"{type(exc).__name__}: {str(exc)[:160]}"})
+                return
+            if parsed.path == "/api/briefing":
+                response(self, 200, self.state.briefing())
                 return
             if parsed.path == "/api/update/status":
                 import auto_update
@@ -845,7 +882,7 @@ class DesktopHandler(BaseHTTPRequestHandler):
                 response(self, 200, system_stats())
                 return
             if parsed.path == "/api/health":
-                remote = self.state.api.request("GET", "/health")
+                remote = self.state.api.request("GET", "/health", timeout=3)
                 if not isinstance(remote, dict):
                     remote = {}
                 status = agent_status()
@@ -1023,6 +1060,11 @@ class DesktopHandler(BaseHTTPRequestHandler):
                 self.state.settings.update({"whatsapp_qr": "off"})
                 wa.stop(unlink=bool(payload.get("unlink")))
             response(self, 200, wa.public()); return
+        if parsed.path == "/api/connectors/refresh":
+            started = connector_status.refresh_async(self.state.settings, force=True)
+            response(self, 202, {"refreshing": started,
+                                 "connectors": connector_status.status_list(self.state.settings)})
+            return
         if parsed.path.startswith("/api/connectors/") and parsed.path.endswith("/test"):
             cid = parsed.path.split("/")[3]
             try:
@@ -1101,6 +1143,7 @@ def main() -> int:
                       "(banner in window, or restart JARVIS).", flush=True)
     threading.Thread(target=_update_watch, daemon=True).start()
     DesktopHandler.state.attach_whatsapp(args.port)
+    connector_status.refresh_async(DesktopHandler.state.settings, force=True)  # warm cache off UI path
     # Muse bridge: poll Railway for Muse tasks, run them here on the PC.
     try:
         import bridge_worker as _bw
