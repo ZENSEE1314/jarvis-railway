@@ -28,6 +28,11 @@ FIELDS = {
     "mcp_url": ("JARVIS_MCP_URL", False),
     "mcp_token": ("JARVIS_MCP_TOKEN", True),
     "mcp_servers": ("JARVIS_MCP_SERVERS", False),
+    "github_client_id": ("JARVIS_GITHUB_CLIENT_ID", False),
+    "github_login": ("JARVIS_GITHUB_LOGIN", False),
+    "google_client_id": ("JARVIS_GOOGLE_CLIENT_ID", False),
+    "google_client_secret": ("JARVIS_GOOGLE_CLIENT_SECRET", True),
+    "gmail_refresh_token": ("JARVIS_GMAIL_REFRESH_TOKEN", True),
 }
 
 

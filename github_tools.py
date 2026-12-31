@@ -45,3 +45,8 @@ def repo_issues(token: str, repo: str, limit: int = 10) -> str:
     if not items:
         return f"No open issues in {repo}, Sir."
     return f"Open issues in {repo}, Sir:\n" + "\n".join(f"- #{i['number']}: {i['title']}" for i in items)
+
+
+def summary(token: str) -> str:
+    return (f"GitHub: {whoami(token)}\n{my_repos(token)}\n"
+            f"{open_pull_requests(token)}")

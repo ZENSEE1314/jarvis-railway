@@ -9,13 +9,14 @@ import github_tools
 import integrations
 import connector_setup
 import mcp_client
+import oauth_login
 
 RECHECK_SECONDS = 600
 
 # id -> (display name, settings keys that must all be set, what it does)
 DEFINITIONS = {
-    "email": ("Email (IMAP)", ["imap_host", "imap_user", "imap_password"],
-              "Read-only inbox. Works with Gmail (app password), Outlook and any IMAP mailbox."),
+    "email": ("Email (Gmail/IMAP)", [],
+              "Read-only inbox. Click Link Gmail in Connectors; saved login is reused."),
     "calendar": ("Calendar (iCal link)", ["ics_url"], "Read-only schedule from your calendar's private iCal link."),
     "google": ("Google Workspace", [], "Gmail through an app password and Google Calendar through its iCal link. "
                "Drive and Docs aren't supported yet."),
@@ -31,6 +32,9 @@ _lock = threading.Lock()
 
 
 def _configured(settings, cid: str) -> bool:
+    if cid == "email":
+        return bool(settings.get("gmail_refresh_token") or
+                    (settings.get("imap_host") and settings.get("imap_user") and settings.get("imap_password")))
     if cid == "google":
         return bool(settings.get("ics_url") or "gmail" in settings.get("imap_host").lower() and settings.get("imap_password"))
     if cid == "memory":
@@ -82,8 +86,12 @@ def status_list(settings) -> list[dict]:
 def _check(settings, cid: str, vault=None) -> str:
     """Run the real check; returns a detail line or raises."""
     if cid == "email":
-        items = integrations.fetch_unread(settings.get("imap_host"), int(settings.get("imap_port", "993") or 993),
-                                          settings.get("imap_user"), settings.get("imap_password"))
+        if settings.get("gmail_refresh_token"):
+            items = integrations.fetch_unread_oauth(
+                settings.get("imap_user"), oauth_login.gmail_access_token(settings))
+        else:
+            items = integrations.fetch_unread(settings.get("imap_host"), int(settings.get("imap_port", "993") or 993),
+                                              settings.get("imap_user"), settings.get("imap_password"))
         return f"Signed in. {len(items)} unread message(s)."
     if cid == "calendar":
         tz = ZoneInfo(settings.get("timezone", "UTC") or "UTC")

@@ -48,6 +48,30 @@ def fetch_unread(host: str, port: int, user: str, password: str, limit: int = MA
             pass
 
 
+def fetch_unread_oauth(user: str, access_token: str, limit: int = MAX_EMAILS) -> list[dict]:
+    """Gmail unread via OAuth XOAUTH2, read-only."""
+    box = imaplib.IMAP4_SSL("imap.gmail.com", 993, timeout=20)
+    try:
+        auth = f"user={user}\x01auth=Bearer {access_token}\x01\x01".encode()
+        box.authenticate("XOAUTH2", lambda _: auth)
+        box.select("INBOX", readonly=True)
+        status, data = box.search(None, "UNSEEN")
+        ids = data[0].split()[-limit:] if status == "OK" and data and data[0] else []
+        found = []
+        for msg_id in reversed(ids):
+            status, parts = box.fetch(msg_id, "(BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE MESSAGE-ID)])")
+            if status != "OK" or not parts or not isinstance(parts[0], tuple):
+                continue
+            msg = email.message_from_bytes(parts[0][1])
+            found.append({"id": (msg.get("Message-ID") or msg_id.decode()).strip(),
+                          "from": _decode(msg.get("From")), "subject": _decode(msg.get("Subject")) or "(no subject)",
+                          "date": _decode(msg.get("Date"))})
+        return found
+    finally:
+        try: box.logout()
+        except Exception: pass
+
+
 def format_emails(items: list[dict]) -> str:
     if not items:
         return "No unread email, Sir."

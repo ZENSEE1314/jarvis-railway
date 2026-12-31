@@ -212,7 +212,9 @@ async function openPanel(name){
   try{
     if(name==='connectors'){
       const d=await(await fetch('/api/connectors')).json();
-      $('drawerbody').innerHTML='<div class="row" id="wabox"><b>WhatsApp QR</b><span>Loading…</span></div>'
+      $('drawerbody').innerHTML='<div class="row" id="ghbox"><b>GitHub + GitHub MCP</b><span>One click. Saved login on this PC is reused.</span><button onclick="oauthStart(\'github\')">Link GitHub</button></div>'
+        +'<div class="row" id="gmbox"><b>Gmail</b><span>One click. Saved login on this PC is reused.</span><button onclick="oauthStart(\'gmail\')">Link Gmail</button></div>'
+        +'<div class="row" id="wabox"><b>WhatsApp QR</b><span>Loading…</span></div>'
         +(d.connectors||[]).map(c=>'<div class="row"><span class="st '+esc(c.status)+'">'+esc(c.status.replace('_',' ')).toUpperCase()+'</span><b>'+esc(c.name)+'</b><span>'+esc(c.notes)+'</span><span>'+esc(c.detail||'')+'</span><button onclick="testConnector(\''+esc(c.id)+'\',this)">Test</button> <button onclick="openPanel(\'settings\')">Set up</button></div>').join('');
       loadWhatsApp();
     }else if(name==='email'){
@@ -250,6 +252,15 @@ async function openPanel(name){
     }
   }catch(e){$('drawerbody').innerHTML='<div class="row"><b>Could not load</b><span>'+esc(e.message)+'</span></div>';}
 }
+async function oauthStart(svc){
+  const box=$(svc==='github'?'ghbox':'gmbox');
+  const d=await(await fetch('/api/oauth/'+svc+'/start',{method:'POST'})).json();
+  box.innerHTML='<b>'+(svc==='github'?'GitHub':'Gmail')+' — '+esc(d.state)+'</b><span>'+esc(d.detail||'')+'</span>'
+    +(d.user_code?'<span style="font-size:22px;letter-spacing:3px">'+esc(d.user_code)+'</span>':'')
+    +(d.url?'<a href="'+esc(d.url)+'" target="_blank" rel="noopener"><button>Open '+(svc==='github'?'GitHub':'Google')+' login</button></a>':'')
+    +'<button onclick="oauthStart(\''+svc+'\')">Check again</button>';
+  if(d.state==='waiting')setTimeout(()=>oauthStart(svc),5000);
+  if(d.state==='connected')setTimeout(()=>openPanel('connectors'),800);}
 async function loadWhatsApp(){
   try{const w=await(await fetch('/api/whatsapp/link')).json();const box=$('wabox');if(!box)return;
     box.innerHTML='<b>WhatsApp QR — '+esc(w.state)+'</b><span>'+esc(w.detail||w.unavailable||'')+'</span>'
