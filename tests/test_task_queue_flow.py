@@ -71,10 +71,10 @@ class QueueFlowTests(unittest.TestCase):
         for token in ("WAITING INPUT", "QUEUED", "IN PROCESS", "COMPLETE",
                       "tbar", "Elapsed", "ETA", "/api/upload", "multiple"):
             self.assertIn(token, html)
-        ps1 = (ROOT / "install_jarvis.ps1").read_text(encoding="utf-8")
-        self.assertIn('$preserve = @(".env")', ps1)
-        self.assertIn("JARVIS-old.ps1", ps1)
-        self.assertIn("run_desktop_jarvis.ps1", ps1)
+        setup = (ROOT / "jarvis_setup.py").read_text(encoding="utf-8")
+        self.assertIn('".env"', setup)
+        self.assertIn("jarvis-old.ps1", setup)  # cleaned up, not run
+        self.assertIn("desktop_jarvis.py", setup)
 
 
 if __name__ == "__main__":
