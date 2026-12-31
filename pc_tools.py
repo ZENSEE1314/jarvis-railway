@@ -20,6 +20,7 @@ import webbrowser
 from pathlib import Path
 from typing import Any, Callable
 
+import desktop_control
 from face_swap import face_swap_status, run_face_swap
 from mark_tools import find_files, list_files, open_target, resolve_path
 
@@ -176,6 +177,7 @@ def make_tools(work_dir: Path, approve: Callable[[str], bool] | None = None) -> 
                 pass
         disk = _shutil.disk_usage(work_dir)
         lines.append(f"Disk free: {disk.free / 1e9:.1f} GB")
+        lines.append(desktop_control.status())
         status = face_swap_status(work_dir)
         lines.append(f"GPU: {status['gpu']['detail']}")
         lines.append(f"Face swap: {'installed at ' + str(status['facefusion_dir']) if status['installed'] else 'not installed'}")
@@ -236,6 +238,29 @@ def make_tools(work_dir: Path, approve: Callable[[str], bool] | None = None) -> 
                        "parameters": {"type": "object", "properties": {
                            "prompt": {"type": "string"}, "kind": {"type": "string"}},
                            "required": ["prompt"]}, "run": queue_task},
+
+        "mouse_move": {"description": "Move the mouse cursor to screen x,y pixels.",
+                       "parameters": {"type": "object", "properties": {
+                           "x": {"type": "integer"}, "y": {"type": "integer"}},
+                           "required": ["x", "y"]},
+                       "run": lambda a: desktop_control.mouse_move(int(a.get("x", 0)), int(a.get("y", 0)))},
+        "mouse_click": {"description": "Click the mouse, optionally at x,y first. button left/right, double true for double-click.",
+                        "parameters": {"type": "object", "properties": {
+                            "x": {"type": "integer"}, "y": {"type": "integer"},
+                            "button": {"type": "string"}, "double": {"type": "boolean"}}},
+                        "run": lambda a: desktop_control.mouse_click(a.get("x"), a.get("y"), str(a.get("button", "left")), bool(a.get("double")))},
+        "mouse_scroll": {"description": "Scroll the mouse wheel; negative amount scrolls down.",
+                         "parameters": {"type": "object", "properties": {"amount": {"type": "integer"}}},
+                         "run": lambda a: desktop_control.mouse_scroll(int(a.get("amount", -5)))},
+        "type_text": {"description": "Type text with the keyboard into the focused window.",
+                      "parameters": str_param("text", "Text to type"),
+                      "run": lambda a: desktop_control.type_text(str(a.get("text", "")))},
+        "press_key": {"description": "Press a key or hotkey, e.g. enter, esc, ctrl+s, alt+tab.",
+                      "parameters": str_param("keys", "Key or hotkey"),
+                      "run": lambda a: desktop_control.press_key(str(a.get("keys", "")))},
+        "screenshot": {"description": "Take a screenshot of the PC screen, saved in the Jarvis work folder.",
+                       "parameters": {"type": "object", "properties": {"name": {"type": "string"}}},
+                       "run": lambda a: desktop_control.screenshot(work_dir, str(a.get("name", "")))},
         "open": {"description": "Open an app, file, folder, or URL on this PC.",
                  "parameters": str_param("target", "App name, path, or URL"), "run": _open_safe},
     }

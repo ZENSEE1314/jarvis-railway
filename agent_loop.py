@@ -42,7 +42,7 @@ def _env_int(name: str, default: int, low: int, high: int) -> int:
 
 
 MAX_TURNS = _env_int("JARVIS_AGENT_MAX_TURNS", 12, 1, 30)
-MAX_CANDIDATES = 6  # per provider; more just means minutes of hanging
+MAX_CANDIDATES = 3  # per provider; more just means minutes of hanging
 LAST_ERROR = ""
 
 SYSTEM = """You are JARVIS, Zen's personal assistant running on his PC.
@@ -52,7 +52,7 @@ file back, list the folder, or run the test) before saying it is done.
 Ask only before deleting, sending messages for Zen, or spending money.
 Zen is the verified owner on his own PC. Editing his own or consented
 media (face swap, voice, photos, video) is a normal tool task: use the
-face_swap tool, or say exactly which file/tool is missing. Do not refuse
+face_swap tool. To control the GUI use mouse_move/mouse_click/type_text/press_key and screenshot to check. Or say exactly which file/tool is missing. Do not refuse
 legal owner tasks, and do not lecture. If a tool is not installed, report
 that and the install command instead of refusing.
 Never invent facts, prices, or file contents: read or fetch them.
@@ -80,7 +80,7 @@ def _gateway() -> tuple[str, str, str]:
 
 def providers() -> list[Provider]:
     """Configured free-model providers, best first."""
-    timeout = _env_int("JARVIS_MODEL_TIMEOUT", 60, 10, 300)
+    timeout = _env_int("JARVIS_MODEL_TIMEOUT", 25, 10, 300)
     found: list[Provider] = []
 
     url, key, model = _gateway()
@@ -107,7 +107,7 @@ def providers() -> list[Provider]:
         found.append(Provider(
             "ollama", ollama_url, "ollama",
             [os.getenv("OLLAMA_MODEL", "qwen2.5:0.5b").strip() or "qwen2.5:0.5b"],
-            timeout=max(timeout, 120)))  # local CPU models are slow
+            timeout=max(timeout, 45)))  # local CPU: cap so chat never hangs minutes
 
     return found
 
@@ -301,7 +301,12 @@ def looks_like_refusal(text: str) -> bool:
 
 TOOL_ALIASES = {"open_thing": "open", "open_target": "open", "shell": "run_shell",
                 "bash": "run_shell", "powershell": "run_shell", "list_dir": "list_files",
-                "fetch": "fetch_url", "web_fetch": "fetch_url"}
+                "fetch": "fetch_url", "web_fetch": "fetch_url",
+                "move_mouse": "mouse_move", "click": "mouse_click",
+                "double_click": "mouse_click", "scroll": "mouse_scroll",
+                "type": "type_text", "keyboard": "type_text",
+                "key": "press_key", "hotkey": "press_key",
+                "screen": "screenshot", "take_screenshot": "screenshot"}
 
 
 def run_agent(

@@ -23,7 +23,8 @@ from agent_loop import agent_status, run_agent
 import task_queue
 from jarvis_env import load_env
 from self_upgrade import install_face_swap, self_upgrade
-from mark_tools import handle_mark_tool
+import desktop_control
+from mark_tools import handle_mark_tool, open_target
 
 ENV_FILE = load_env()  # .env next to this file / cwd; real env vars win
 from pc_jarvis import DEFAULT_SERVER, DEFAULT_WORK_DIR, JarvisApi, PcActions, poll_once
@@ -273,6 +274,38 @@ class DesktopState:
                 + (f" | {str(t.get('result') or t.get('error'))[:100]}"
                    if t.get("status") in ("done", "failed") else "")
                 for t in tasks), True
+
+        # Instant PC actions, BEFORE the model: simple open/move/click/type
+        # used to wait on the free-model chain (minutes, or no reply at
+        # all when every model timed out) and the job queue stayed empty
+        # because chat never enqueues. Complex asks still go to the agent.
+        simple = re.match(r"^(?:jarvis[,\s]+)?(?:please\s+)?(open|launch|start)\s+(.+)$", lowered)
+        if simple:
+            target = simple.group(2).strip(" .!")
+            target = re.sub(r"^(the|my)\s+", "", target)
+            target = re.sub(r"\s+folder$", "", target)
+            if target in {"video", "videos"}:
+                target = "videos"
+            if " and " not in target and len(target.split()) <= 4:
+                return open_target(target), True
+        move = re.match(r"^(?:move (?:the )?mouse(?: to)?|mouse move(?: to)?)\s+(\d+)\s*[, ]\s*(\d+)$", lowered)
+        if move:
+            return desktop_control.mouse_move(int(move.group(1)), int(move.group(2))), True
+        click = re.match(r"^(double[- ]?click|right[- ]?click|click)(?:\s+(\d+)\s*[, ]\s*(\d+))?$", lowered)
+        if click:
+            return desktop_control.mouse_click(
+                int(click.group(2)) if click.group(2) else None,
+                int(click.group(3)) if click.group(3) else None,
+                "right" if "right" in click.group(1) else "left",
+                "double" in click.group(1)), True
+        if lowered in {"screenshot", "take screenshot", "take a screenshot"}:
+            return desktop_control.screenshot(self.actions.work_dir), True
+        typed = re.match(r"^type\s+(.+)$", text.strip(), flags=re.I)
+        if typed:
+            return desktop_control.type_text(typed.group(1)), True
+        pressed = re.match(r"^press\s+([a-z0-9+ ]+)$", lowered)
+        if pressed:
+            return desktop_control.press_key(pressed.group(1).strip().replace(" ", "+")), True
 
         if not agent_available and any(phrase in lowered for phrase in ["find skill", "install skill", "add skill", "get skill", "find tool", "install tool", "add tool"]):
             skill = self.brain.add_missing_skill(text, "User asked JARVIS to find or add a capability.")

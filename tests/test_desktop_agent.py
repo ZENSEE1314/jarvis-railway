@@ -155,3 +155,29 @@ class TaskQueueTests(unittest.TestCase):
         from self_upgrade import self_upgrade
         with tempfile.TemporaryDirectory() as tmp:
             self.assertIn("not a git checkout", self_upgrade(Path(tmp)))
+
+
+class InstantActionTests(unittest.TestCase):
+    def test_open_video_folder_instant_no_model(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state = DesktopRoutingTests()._state(tmp)
+            reply, handled = state.offline_reply("open video folder", agent_available=True)
+            self.assertTrue(handled)
+            self.assertIn("videos", reply.lower())
+
+    def test_complex_open_still_goes_to_agent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state = DesktopRoutingTests()._state(tmp)
+            reply, handled = state.offline_reply(
+                "open blender and make a cube scene", agent_available=True)
+            self.assertFalse(handled)
+
+    def test_mouse_tools_registered(self):
+        from pc_tools import make_tools
+        with tempfile.TemporaryDirectory() as tmp:
+            tools = make_tools(Path(tmp))
+            for name in ("mouse_move", "mouse_click", "mouse_scroll",
+                         "type_text", "press_key", "screenshot"):
+                self.assertIn(name, tools)
+            # Non-Windows test box: clear reason, never a hang/crash.
+            self.assertIn("Windows", tools["mouse_move"]["run"]({"x": 1, "y": 2}))
