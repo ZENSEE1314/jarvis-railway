@@ -956,6 +956,21 @@ def main() -> int:
         print("  python desktop_jarvis.py --port 8766")
         return 1
     DesktopHandler.state.start_task_worker()
+    # Muse bridge: poll Railway for Muse tasks, run them here on the PC.
+    try:
+        import bridge_worker as _bw
+        _st = DesktopHandler.state
+        def _bridge_execute(task):
+            return _st.execute_queued_task({
+                "kind": task.get("kind", "agent"),
+                "prompt": task.get("description", ""),
+                "payload": task.get("payload") or {}})
+        if _bw.start_bridge_thread(_bridge_execute, _st.actions.work_dir):
+            print("Muse bridge ON: polling Railway for Muse tasks.")
+        else:
+            print("Muse bridge OFF: set JARVIS_WORKER_TOKEN in .env to enable.")
+    except Exception as _exc:
+        print(f"Muse bridge not started: {_exc}")
     if os.getenv("JARVIS_PC_POLL", "1") != "0":
         # Muse tasks JARVIS remotely via Railway: poll, run agent on PC,
         # complete with the result. JARVIS_PC_POLL=0 turns this off.
