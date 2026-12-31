@@ -14,7 +14,6 @@ import re
 import sys
 import threading
 import urllib.parse
-import webbrowser
 from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -1041,7 +1040,10 @@ def main() -> int:
     except ValueError:
         default_port = 8765
     parser.add_argument("--port", type=int, default=default_port)
-    parser.add_argument("--no-open", action="store_true")
+    parser.add_argument("--no-open", action="store_true",
+                        help="server only, no window (testing)")
+    parser.add_argument("--browser", action="store_true",
+                        help="old mode: open in browser tab instead of PC app window")
     parser.add_argument("--speak", action=argparse.BooleanOptionalAction, default=True)
     args = parser.parse_args()
 
@@ -1095,13 +1097,73 @@ def main() -> int:
         print(f"PC agent: ON, free models: {chain}")
     else:
         print(f"PC agent: OFF. {status['hint']}")
-    print("Close this window to stop it.", flush=True)
-    if not args.no_open:
-        webbrowser.open(url)
-    try:
-        server.serve_forever()
-    except KeyboardInterrupt:
+    print("JARVIS PC app window opening (no browser). Close it to stop.", flush=True)
+    if args.no_open:
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
         return 0
+    if args.browser:
+        import webbrowser
+        webbrowser.open(url)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+        return 0
+    return run_native_window(server, url)
+
+
+class _WindowApi:
+    """JS bridge for the native window (Float button resizes the app)."""
+    def __init__(self):
+        self.window = None
+        self.small = False
+
+    def toggle_float(self):
+        self.small = not self.small
+        if self.window is not None:
+            if self.small:
+                self.window.resize(520, 760)
+                self.window.on_top = True
+            else:
+                self.window.resize(1400, 900)
+                self.window.on_top = False
+        return self.small
+
+
+def run_native_window(server, url: str) -> int:
+    """Native PC app window (WebView2 on Windows), like before.
+
+    The local server still runs behind it for the UI APIs, WhatsApp QR,
+    OAuth callback and the Muse bridge - but Zen sees a real desktop
+    app window, no browser tab, no address bar.
+    """
+    try:
+        import webview
+    except ImportError:
+        print("Native window needs pywebview. Installing it once...")
+        import subprocess
+        subprocess.run([sys.executable, "-m", "pip", "install", "--user",
+                        "pywebview"], timeout=600)
+        try:
+            import webview
+        except ImportError:
+            print("Could not install pywebview. Run: pip install pywebview")
+            print("Or old browser mode: python desktop_jarvis.py --browser")
+            server.shutdown()
+            return 1
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    api = _WindowApi()
+    api.window = webview.create_window(
+        "J.A.R.V.I.S - MARK XXXIX", url, js_api=api,
+        width=1400, height=900, min_size=(900, 600),
+        background_color="#020812")
+    try:
+        webview.start()
+    finally:
+        server.shutdown()
     return 0
 
 

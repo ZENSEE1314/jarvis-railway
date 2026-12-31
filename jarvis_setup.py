@@ -173,15 +173,38 @@ def ensure_whatsapp_bridge(install: Path) -> None:
             pass
 
 
+def ensure_native_window() -> None:
+    """pywebview = native PC app window (WebView2), no browser tab."""
+    try:
+        import webview  # noqa: F401
+        return
+    except ImportError:
+        print("Installing native window (pywebview, first time only)...")
+        try:
+            subprocess.run([sys.executable, "-m", "pip", "install", "--user",
+                            "pywebview"], timeout=600)
+        except (OSError, subprocess.SubprocessError) as exc:
+            print(f"pywebview install failed ({exc}); JARVIS will retry on launch.")
+
+
 def launch(install: Path) -> int:
     env = dict(os.environ)
     env.setdefault("JARVIS_SERVER_URL", SERVER_URL)
     env.setdefault("JARVIS_WORK_DIR", str(Path.home() / "Documents" / "Jarvis Work"))
-    print("Starting JARVIS...")
+    ensure_native_window()
+    print("Starting JARVIS PC app...")
+    # pythonw = no console window behind the app (Windows). Log to file
+    # so errors are still visible if the window does not open.
+    exe = sys.executable
+    pythonw = Path(exe).with_name("pythonw.exe")
+    if os.name == "nt" and pythonw.exists():
+        log = open(install / "jarvis.log", "ab")
+        proc = subprocess.Popen(
+            [str(pythonw), str(install / "desktop_jarvis.py")],
+            cwd=str(install), env=env, stdout=log, stderr=log)
+        return proc.wait()
     return subprocess.call(
-        [sys.executable, str(install / "desktop_jarvis.py")],
-        cwd=str(install), env=env,
-    )
+        [exe, str(install / "desktop_jarvis.py")], cwd=str(install), env=env)
 
 
 def same_dir(a: Path, b: Path) -> bool:
