@@ -29,7 +29,8 @@ SERVER_URL = "https://jarvis-railway-production-42ff.up.railway.app"
 # Never overwritten/deleted on update: keys, memory, tasks, uploads.
 PRESERVE_NAMES = {
     ".env", "data", "uploads", "brain", "memory", "jarvis_tasks",
-    "tasks", "jarvis_memory.json", "settings.json",
+    "tasks", "jarvis_memory.json", "settings.json", "settings.json.bak",
+    "wa_auth",
 }
 PRESERVE_SUFFIXES = (".db", ".sqlite", ".sqlite3")
 # Old launchers removed from the install folder. Only JARVIS.bat stays.
@@ -82,6 +83,9 @@ def clean(dst: Path) -> list[str]:
     for path in sorted(dst.rglob("*"), reverse=True):
         rel = path.relative_to(dst)
         if is_preserved(rel):
+            continue
+        # WhatsApp bridge deps must survive updates, or QR breaks every time.
+        if "whatsapp_bridge" in rel.parts and "node_modules" in rel.parts:
             continue
         if path.is_dir() and path.name in SKIP_DIRS:
             shutil.rmtree(path, ignore_errors=True)
@@ -145,6 +149,30 @@ def make_shortcut(install: Path) -> None:
         print(f"Shortcut skipped ({exc}). Open JARVIS.bat in {install}.")
 
 
+def ensure_whatsapp_bridge(install: Path) -> None:
+    """Install WhatsApp QR bridge deps once (Node + segno). Best effort."""
+    bridge = install / "whatsapp_bridge"
+    if bridge.is_dir() and not (bridge / "node_modules").exists():
+        npm = shutil.which("npm")
+        if npm:
+            print("Installing WhatsApp QR bridge (first time only)...")
+            try:
+                subprocess.run([npm, "install", "--omit=dev", "--no-audit", "--no-fund"],
+                               cwd=str(bridge), timeout=600)
+            except (OSError, subprocess.SubprocessError) as exc:
+                print(f"WhatsApp bridge install skipped ({exc}). QR will say why.")
+        else:
+            print("Node.js not found - WhatsApp QR needs it (nodejs.org).")
+    try:
+        import segno  # noqa: F401
+    except ImportError:
+        try:
+            subprocess.run([sys.executable, "-m", "pip", "install", "--user", "segno"],
+                           timeout=300, capture_output=True)
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+
 def launch(install: Path) -> int:
     env = dict(os.environ)
     env.setdefault("JARVIS_SERVER_URL", SERVER_URL)
@@ -197,6 +225,7 @@ def main(argv: list[str] | None = None) -> int:
     else:
         clean(install)
 
+    ensure_whatsapp_bridge(install)
     if args.no_launch:
         print("Done. Double-click JARVIS.bat to open JARVIS.")
         return 0
