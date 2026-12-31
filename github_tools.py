@@ -7,17 +7,18 @@ API = "https://api.github.com"
 TIMEOUT_SECONDS = 20
 
 
-def api_get(token: str, path: str, params: dict | None = None):
+def api_get(token: str, path: str, params: dict | None = None,
+            timeout: float = TIMEOUT_SECONDS):
     url = API + path + ("?" + urllib.parse.urlencode(params) if params else "")
     req = urllib.request.Request(url, headers={
         "Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "jarvis-assistant"})
-    with urllib.request.urlopen(req, timeout=TIMEOUT_SECONDS) as resp:
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode("utf-8"))
 
 
-def whoami(token: str) -> str:
-    return api_get(token, "/user")["login"]
+def whoami(token: str, timeout: float = TIMEOUT_SECONDS) -> str:
+    return api_get(token, "/user", timeout=timeout)["login"]
 
 
 def my_repos(token: str, limit: int = 10) -> str:

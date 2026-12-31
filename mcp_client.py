@@ -11,10 +11,11 @@ class McpError(Exception):
 
 
 class McpClient:
-    def __init__(self, url: str, token: str = ""):
+    def __init__(self, url: str, token: str = "", timeout: float = TIMEOUT_SECONDS):
         if not url.lower().startswith(("http://", "https://")):
             raise McpError("The MCP server address must start with http:// or https://")
         self.url, self.token, self.session, self.next_id = url, token, "", 0
+        self.timeout = timeout
 
     def _post(self, payload: dict, expect_reply: bool = True):
         headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream",
@@ -24,7 +25,7 @@ class McpClient:
         if self.session:
             headers["Mcp-Session-Id"] = self.session
         req = urllib.request.Request(self.url, data=json.dumps(payload).encode(), headers=headers, method="POST")
-        with urllib.request.urlopen(req, timeout=TIMEOUT_SECONDS) as resp:
+        with urllib.request.urlopen(req, timeout=self.timeout) as resp:
             self.session = resp.headers.get("Mcp-Session-Id", self.session)
             body = resp.read().decode("utf-8", errors="replace")
             kind = resp.headers.get("Content-Type", "")

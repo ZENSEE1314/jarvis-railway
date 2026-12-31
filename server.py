@@ -735,7 +735,15 @@ async def api_task_delete(task_id: str):
 
 @app.get("/api/connectors")
 async def api_connector_status():
-    return {"connectors": connectors.status_list(settings)}
+    connectors.refresh_async(settings, vault)  # debounced; cached reply is instant
+    return {"connectors": connectors.status_list(settings), "cached": True}
+
+
+@app.post("/api/connectors/refresh")
+async def api_connector_refresh():
+    started = connectors.refresh_async(settings, vault, force=True)
+    return JSONResponse({"refreshing": started,
+                         "connectors": connectors.status_list(settings)}, status_code=202)
 
 
 @app.post("/api/connectors/{connector_id}/test")
