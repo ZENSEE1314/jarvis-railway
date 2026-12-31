@@ -219,8 +219,8 @@ function renderDashboard(){if(!dashboard)return;
    command and never read anything aloud. Voice is chat replies only.
    Performance: a click renders instantly (skeleton or cached rows) and
    never waits on the network; real checks refresh behind the panel. */
-let voiceOn=true,panelName='',panelSeq=0,lastPanelClick=0,connectorCache=null,connectorPoll=null,waTimer=null;
-function closePanel(){$('drawer').classList.remove('open');panelName='';clearTimeout(connectorPoll);clearTimeout(waTimer);}
+let voiceOn=true,panelName='',panelSeq=0,lastPanelClick=0,connectorCache=null,connectorPoll=null,waTimer=null,drawerOpen=false,connectorJson='';
+function closePanel(){$('drawer').classList.remove('open');drawerOpen=false;panelName='';clearTimeout(connectorPoll);clearTimeout(waTimer);}
 async function fetchJson(url,opts,ms){
   const ctl=new AbortController();const timer=setTimeout(()=>ctl.abort(),ms||4000);
   try{const r=await fetch(url,Object.assign({},opts||{},{signal:ctl.signal}));return await r.json();}
@@ -237,13 +237,15 @@ function renderConnectors(list){
 async function refreshConnectors(seq,tries){
   try{const d=await fetchJson('/api/connectors',null,4000);
     if(seq!==panelSeq||panelName!=='connectors')return;
-    connectorCache=d.connectors||[];
-    const wa=$('wabox'),waHtml=wa?wa.innerHTML:'';
-    renderConnectors(connectorCache);
-    if(waHtml&&$('wabox'))$('wabox').innerHTML=waHtml;
-    const busy=connectorCache.some(c=>c.checking||c.stale);
-    if(busy&&(tries||0)<10){clearTimeout(connectorPoll);
-      connectorPoll=setTimeout(()=>refreshConnectors(seq,(tries||0)+1),1200);}
+    const next=d.connectors||[],json=JSON.stringify(next);
+    if(json!==connectorJson){connectorJson=json;connectorCache=next;
+      const wa=$('wabox'),waHtml=wa?wa.innerHTML:'',scroll=$('drawer').scrollTop;
+      renderConnectors(connectorCache);
+      if(waHtml&&$('wabox'))$('wabox').innerHTML=waHtml;
+      $('drawer').scrollTop=scroll;}
+    const busy=next.some(c=>c.checking);
+    if(busy&&(tries||0)<4){clearTimeout(connectorPoll);
+      connectorPoll=setTimeout(()=>refreshConnectors(seq,(tries||0)+1),2000);}
   }catch(e){/* keep cached/skeleton rows; panel never blanks on a slow check */}}
 async function openPanel(name){  // body renders synchronously; no await before first paint
   const now=Date.now();
@@ -251,10 +253,13 @@ async function openPanel(name){  // body renders synchronously; no await before 
   lastPanelClick=now;panelName=name;const seq=++panelSeq;
   const titles={connectors:'CONNECTORS',email:'EMAIL',dashboard:'DASHBOARD',settings:'SETTINGS',float:'FLOAT / VOICE',restart:'RESTART'};
   $('drawertitle').textContent=titles[name]||name.toUpperCase();
-  $('drawer').classList.add('open');            // instant: before any network
+  $('drawer').classList.add('open');drawerOpen=true; // instant: before any network
   if(name==='connectors'){
     renderConnectors(connectorCache);            // cached rows or skeleton, same frame
-    refreshConnectors(seq,0);loadWhatsApp(seq);  // parallel, behind the panel
+    /* Defer fetches past first paint: starting two requests + JSON in
+       the click handler jammed WebView2 (drawer never slid in). */
+    setTimeout(()=>{if(seq===panelSeq&&panelName==='connectors'){
+      refreshConnectors(seq,0);setTimeout(()=>loadWhatsApp(seq),300);}},60);
   }else if(name==='float'){
     $('drawerbody').innerHTML='<div class="row"><b>Float window</b><span>Small Jarvis window that stays on top of your work.</span><button onclick="toggleFloat()">Open float window</button></div>'
       +'<div class="row"><b>Voice replies</b><span>Jarvis speaks chat answers aloud. Buttons never speak.</span><button onclick="setVoice(!voiceOn);this.textContent=voiceOn?\'Voice: ON\':\'Voice: OFF\'">Voice: '+(voiceOn?'ON':'OFF')+'</button></div>'
@@ -323,7 +328,7 @@ async function loadWhatsApp(seq){
       +(w.state==='connected'?'<button onclick="waAction(\'stop\',true)">Unlink</button>'
         :'<button onclick="waAction(\'start\')">Link by QR</button>');
     clearTimeout(waTimer);
-    if(w.state==='qr'||w.state==='starting')waTimer=setTimeout(()=>loadWhatsApp(seq),3000);
+    if(w.state==='qr'||w.state==='starting')waTimer=setTimeout(()=>loadWhatsApp(seq),5000);
   }catch(e){}}
 async function waAction(action,unlink){
   try{await fetchJson('/api/whatsapp/link/'+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({unlink:!!unlink})},4000);}catch(e){}
@@ -401,7 +406,7 @@ function handleFile(f){if(!f)return;$('filestate').textContent='Uploading: '+f.n
   addEventListener('resize',()=>{resizing=true;clearTimeout(resizeTimer);
     resizeTimer=setTimeout(()=>{size();resizing=false;},250);});
   const nodes=Array.from({length:36},(_,i)=>({a:i/36*Math.PI*2,r:.18+((i*37)%60)/100,s:.002+((i*13)%10)/4000}));
-  let last=0;(function frame(now){requestAnimationFrame(frame);if(document.hidden||resizing||now-last<80)return;last=now;t+=.02;const W=c.width,H=c.height,cx=W/2,cy=H/2,R=Math.min(W,H)*.42;
+  let last=0;(function frame(now){requestAnimationFrame(frame);if(document.hidden||resizing||drawerOpen||now-last<80)return;last=now;t+=.02;const W=c.width,H=c.height,cx=W/2,cy=H/2,R=Math.min(W,H)*.42;
     ctx.clearRect(0,0,W,H);
     ctx.strokeStyle='rgba(25,200,245,.25)';ctx.lineWidth=1;
     [.45,.72,1].forEach(k=>{ctx.beginPath();ctx.arc(cx,cy,R*k,0,7);ctx.stroke();});

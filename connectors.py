@@ -95,7 +95,7 @@ def status_list(settings) -> list[dict]:
                 state, detail = "error", whatsapp_qr.detail
         out.append({"id": cid, "name": name, "status": state, "notes": notes, "detail": detail,
                     "checked_at": result["at"] if result else None,
-                    "checking": checking, "stale": _is_stale(result)})
+                    "checking": checking, "stale": _is_stale(result) and state!="not_configured"})
     for server in connector_setup.mcp_servers(settings):
         cid = "mcp:" + server["id"]
         with _lock:
@@ -110,7 +110,7 @@ def status_list(settings) -> list[dict]:
         out.append({"id": cid, "name": server["name"], "status": state,
                     "notes": server["url"], "detail": detail,
                     "checked_at": result["at"] if result else None,
-                    "checking": checking, "stale": _is_stale(result)})
+                    "checking": checking, "stale": _is_stale(result) and state!="not_configured"})
     return out
 
 
