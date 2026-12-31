@@ -1,17 +1,21 @@
 # JARVIS on your PC — MARK XXXIX (read this, Zen)
 
-## Your real JARVIS folder
-```
-C:\Users\Zen See\jarvis\JARVIS.ps1
-```
-GitHub fixes do **not** auto-download there. Run the installer once per update.
+## One file only: JARVIS.bat
+There is now **one** launcher. All the old `.bat` files
+(`INSTALL_JARVIS.bat`, `update_and_run_jarvis.bat`, `run_*.bat`,
+`build_pc_jarvis_exe.bat`) are removed automatically.
 
-## One-click update
+## First time / update
 1. GitHub → `ZENSEE1314/jarvis-railway` → green **Code** → **Download ZIP**.
-2. Open ZIP, double-click **`INSTALL_JARVIS.bat`**.
-3. It backs up your folder (zip), keeps `.env`, memory and tasks, installs the
-   new MARK XXXIX UI + task worker (old kept as `JARVIS-old.ps1` /
-   `desktop-old.html`), resets the Desktop shortcut, and launches.
+2. Open ZIP, double-click **`JARVIS.bat`**.
+3. It installs/updates `C:\Users\Zen See\jarvis`, backs up first, keeps
+   `.env`, memory and tasks, deletes the old `.bat` files, resets the
+   Desktop shortcut to `JARVIS.bat`, and launches.
+
+## Every day after that
+Double-click the Desktop **JARVIS** shortcut (or `JARVIS.bat` in
+`C:\Users\Zen See\jarvis`). It auto-updates first; if you are offline it
+still opens the version already on the PC.
 
 ## Face swap (how it works now)
 1. Type: `do face swap video`

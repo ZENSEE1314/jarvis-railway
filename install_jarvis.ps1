@@ -1,4 +1,5 @@
-# JARVIS one-click updater (MARK XXXIX).
+# JARVIS updater (MARK XXXIX) - called by the single JARVIS.bat.
+param([switch]$SkipBackup, [switch]$NoLaunch)
 # Zen's real JARVIS lives at C:\Users\Zen See\jarvis\JARVIS.ps1
 # (= %USERPROFILE%\JARVIS). This updates THAT folder in place:
 # preserves .env + memory/tasks; installs new MARK XXXIX UI + worker launcher
@@ -15,7 +16,7 @@ $existing = Test-Path (Join-Path $InstallDir "JARVIS.ps1")
 if ($existing) { Write-Host "Found your existing JARVIS.ps1 - updating in place, UI preserved." }
 
 # --- Backup existing folder (never deletes your JARVIS) ---
-if (Test-Path $InstallDir) {
+if ((Test-Path $InstallDir) -and -not $SkipBackup) {
     $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
     $backup = Join-Path $HOME "JARVIS-backup-$stamp.zip"
     try {
@@ -73,6 +74,15 @@ $launcher = Join-Path $InstallDir "JARVIS.ps1"
 Set-Content $launcher '& "$PSScriptRoot\run_desktop_jarvis.ps1"'
 Write-Host "JARVIS.ps1 now launches the updated MARK XXXIX (old kept as JARVIS-old.ps1)."
 
+
+# --- Clean old launchers: only JARVIS.bat stays ---
+$oldBats = @("INSTALL_JARVIS.bat","update_and_run_jarvis.bat","run_desktop_jarvis.bat",
+    "run_pc_jarvis.bat","run_pc_worker.bat","run_pc_awareness.bat","build_pc_jarvis_exe.bat")
+foreach ($bat in $oldBats) {
+    $p = Join-Path $InstallDir $bat
+    if (Test-Path $p) { Remove-Item $p -Force; Write-Host "Removed old launcher: $bat" }
+}
+
 # --- Python check ---
 if (-not (Get-Command py -ErrorAction SilentlyContinue) -and
     -not (Get-Command python -ErrorAction SilentlyContinue)) {
@@ -86,15 +96,17 @@ $desktop = [Environment]::GetFolderPath("Desktop")
 foreach ($linkPath in @((Join-Path $desktop "JARVIS.lnk"),
         (Join-Path ([Environment]::GetFolderPath("Programs")) "JARVIS.lnk"))) {
     $link = $shell.CreateShortcut($linkPath)
-    $link.TargetPath = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
-    $link.Arguments = $LaunchArgs
+    $link.TargetPath = Join-Path $InstallDir "JARVIS.bat"
+    $link.Arguments = ""
     $link.WorkingDirectory = $InstallDir
     $link.Description = "J.A.R.V.I.S MARK XXXIX"
     $link.Save()
-    Write-Host "Shortcut ready: $linkPath -> powershell $LaunchArgs"
+    Write-Host "Shortcut ready: $linkPath -> JARVIS.bat"
 }
 
 Write-Host ""
 Write-Host "Done. Updated in place: $InstallDir (.env + memory/tasks preserved)"
-Write-Host "Launching JARVIS..."
-Start-Process powershell.exe -ArgumentList $LaunchArgs -WorkingDirectory $InstallDir
+if (-not $NoLaunch) {
+    Write-Host "Launching JARVIS..."
+    Start-Process powershell.exe -ArgumentList $LaunchArgs -WorkingDirectory $InstallDir
+}
