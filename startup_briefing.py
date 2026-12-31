@@ -28,7 +28,7 @@ except Exception:  # pragma: no cover - zoneinfo data missing (bare Windows)
 CLOSING = "What can I do for you today, sir?"
 CACHE_SECONDS = 60
 # Per-section budgets. The whole briefing answers within ~the slowest one.
-TIMEOUTS = {"weather": 4.0, "email": 5.0, "jobs": 4.0}
+TIMEOUTS = {"weather": 2.5, "email": 3.0, "jobs": 2.0}
 MAX_SUBJECTS = 3
 MAX_JOB_TITLES = 3
 PENDING_STATUSES = {"pending", "queued", "needed", "running", "waiting"}

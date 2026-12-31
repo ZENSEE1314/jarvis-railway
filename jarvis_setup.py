@@ -18,6 +18,7 @@ import argparse
 import os
 import shutil
 import subprocess
+import time
 import sys
 import tempfile
 import urllib.request
@@ -201,10 +202,24 @@ def launch(install: Path) -> int:
     pythonw = Path(exe).with_name("pythonw.exe")
     if os.name == "nt" and pythonw.exists():
         log = open(install / "jarvis.log", "ab")
-        proc = subprocess.Popen(
-            [str(pythonw), str(install / "desktop_jarvis.py")],
-            cwd=str(install), env=env, stdout=log, stderr=log)
-        return proc.wait()
+        for attempt in range(4):
+            hb = install / ".jarvis-heartbeat"
+            try: hb.unlink()
+            except OSError: pass
+            proc = subprocess.Popen(
+                [str(pythonw), str(install / "desktop_jarvis.py")],
+                cwd=str(install), env=env, stdout=log, stderr=log)
+            started = time.time(); stale_since = None
+            while proc.poll() is None:
+                time.sleep(5)
+                try: age = time.time() - float(hb.read_text())
+                except Exception: age = time.time() - started
+                if age > 45 and time.time() - started > 60:
+                    print("JARVIS not responding - watchdog restarting...")
+                    proc.kill(); break
+            else:
+                return proc.returncode or 0
+        return 1
     return subprocess.call(
         [exe, str(install / "desktop_jarvis.py")], cwd=str(install), env=env)
 
