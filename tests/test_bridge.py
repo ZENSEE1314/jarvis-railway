@@ -20,8 +20,8 @@ def test_auth_fail_closed() -> None:
     assert bridge_api.auth_ok("Bearer test-token-123", "muse") == (True, 401)
     assert bridge_api.auth_ok("Bearer wrong", "muse")[0] is False
     assert bridge_api.auth_ok("", "muse")[0] is False
-    # Worker falls back to bridge token when its own is unset.
-    assert bridge_api.auth_ok("Bearer test-token-123", "worker")[0] is True
+    # Worker NEVER accepts Muse's bridge token (pairing mints its own).
+    assert bridge_api.auth_ok("Bearer test-token-123", "worker") == (False, 503)
     os.environ["JARVIS_WORKER_TOKEN"] = "worker-token-456"
     assert bridge_api.auth_ok("Bearer test-token-123", "worker")[0] is False
     assert bridge_api.auth_ok("Bearer worker-token-456", "worker")[0] is True

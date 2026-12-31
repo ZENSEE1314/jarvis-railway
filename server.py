@@ -586,11 +586,17 @@ class WorkerComplete(BaseModel):
 
 
 def worker_allowed(request: Request) -> bool:
-    # Fail closed: no token configured = worker endpoints off.
-    expected = os.getenv("JARVIS_WORKER_TOKEN", "").strip() or os.getenv("JARVIS_BRIDGE_TOKEN", "").strip()
-    if not expected:
-        return False
-    return hmac.compare_digest(request.headers.get("authorization", ""), f"Bearer {expected}")
+    # Fail closed. Manual JARVIS_WORKER_TOKEN or a pairing-minted worker
+    # token (hash in JARVIS_DATA_DIR). JARVIS_BRIDGE_TOKEN (Muse's) is
+    # never accepted from the PC.
+    import bridge_api as _ba
+    return _ba.worker_auth_ok(request.headers.get("authorization", ""),
+                              Path(DATA_DIR))
+
+
+def is_bridge_task(task: dict | None) -> bool:
+    import bridge_api as _ba
+    return bool(task) and bool(_ba.unpack_context(task))
 
 
 # ---- Mobile PWA HTML ----
@@ -600,7 +606,8 @@ MOBILE_HTML = Path("mobile.html").read_text(encoding="utf-8") if Path("mobile.ht
 app = FastAPI(title="J.A.R.V.I.S.")
 # Muse <-> PC bridge: Muse queues tasks, JARVIS on Zen's PC executes them.
 import bridge_api as _bridge_api
-app.include_router(_bridge_api.make_router(brain, MEDIA_DIR))
+app.include_router(_bridge_api.make_router(brain, MEDIA_DIR, Path(DATA_DIR)))
+app.include_router(_bridge_api.make_pair_page_router())  # GET /pair
 MEDIA_DIR.mkdir(parents=True, exist_ok=True)
 app.mount("/media", StaticFiles(directory=str(MEDIA_DIR)), name="media")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
@@ -654,9 +661,8 @@ async def api_chat(request: Request):
 
 @app.post("/api/code")
 async def api_code(request: Request):
-    """Run a coding task with Claude Code. Always needs JARVIS_WORKER_TOKEN, never open."""
-    expected = os.getenv("JARVIS_WORKER_TOKEN", "").strip()
-    if not expected or request.headers.get("authorization", "") != f"Bearer {expected}":
+    """Run a coding task with Claude Code. Always needs a worker token, never open."""
+    if not worker_allowed(request):
         return JSONResponse({"error": "Coding agent needs a valid worker token."}, status_code=401)
     if not code_agent.code_agent_available():
         return JSONResponse({"error": "Claude Code is not installed on this server."}, status_code=501)
@@ -670,9 +676,8 @@ async def api_code(request: Request):
 
 
 def worker_token_ok(request: Request) -> bool:
-    """Strict check for powerful endpoints: a worker token must be set and match."""
-    expected = os.getenv("JARVIS_WORKER_TOKEN", "").strip()
-    return bool(expected) and request.headers.get("authorization", "") == f"Bearer {expected}"
+    """Strict check for powerful endpoints: manual or paired worker token."""
+    return worker_allowed(request)
 
 
 @app.post("/api/project")
@@ -799,21 +804,26 @@ async def api_upsert_connector(connector: ConnectorUpdate):
 @app.get("/api/worker/tasks")
 async def api_worker_tasks(request: Request, agent_id: str = "", limit: int = 5):
     if not worker_allowed(request):
-        return {"error": "Unauthorized"}
+        return JSONResponse({"error": "Unauthorized"}, status_code=401)
+    # Bridge tasks belong to /api/bridge/worker/tasks only; the legacy PC
+    # poller must never see (or run) them a second time.
     tasks = [
         task for task in brain.tasks()
-        if task["status"] == "pending" and (not agent_id or task["agent_id"] == agent_id)
+        if task["status"] == "pending" and not is_bridge_task(task)
+        and (not agent_id or task["agent_id"] == agent_id)
     ]
-    return {"tasks": tasks[:limit]}
+    return {"tasks": tasks[:max(1, min(limit, 50))]}
 
 
 @app.post("/api/worker/tasks/{task_id}/claim")
 async def api_worker_claim(task_id: str, request: Request, event: WorkerEvent):
     if not worker_allowed(request):
-        return {"error": "Unauthorized"}
+        return JSONResponse({"error": "Unauthorized"}, status_code=401)
+    if is_bridge_task(brain.get_task(task_id)):
+        return JSONResponse({"error": "Task not found"}, status_code=404)
     task = brain.update_task(task_id, "running", f"{event.worker_id} claimed task. {event.detail}")
     if not task:
-        return {"error": "Task not found"}
+        return JSONResponse({"error": "Task not found"}, status_code=404)
     brain.log("worker_claim", event.detail, event.worker_id, task_id)
     return {"task": task}
 
@@ -821,20 +831,22 @@ async def api_worker_claim(task_id: str, request: Request, event: WorkerEvent):
 @app.post("/api/worker/tasks/{task_id}/complete")
 async def api_worker_complete(task_id: str, request: Request, complete: WorkerComplete):
     if not worker_allowed(request):
-        return {"error": "Unauthorized"}
+        return JSONResponse({"error": "Unauthorized"}, status_code=401)
+    if is_bridge_task(brain.get_task(task_id)):
+        return JSONResponse({"error": "Task not found"}, status_code=404)
     note = complete.note
     if complete.output_path:
         note = f"{note} Output: {complete.output_path}".strip()
     task = brain.update_task(task_id, complete.status, note)
     if not task:
-        return {"error": "Task not found"}
+        return JSONResponse({"error": "Task not found"}, status_code=404)
     return {"task": task}
 
 
 @app.post("/api/worker/activity")
 async def api_worker_activity(request: Request, event: WorkerEvent):
     if not worker_allowed(request):
-        return {"error": "Unauthorized"}
+        return JSONResponse({"error": "Unauthorized"}, status_code=401)
     brain.log(event.event, event.detail, event.worker_id)
     if event.event in {"pc_context", "pc_preference", "pc_activity"}:
         brain.remember(event.detail, tags=["pc", event.worker_id])
@@ -1007,7 +1019,9 @@ def admin_check(request: Request) -> JSONResponse | None:
     expected = os.getenv("JARVIS_ADMIN_TOKEN", "").strip()
     if not expected:
         return JSONResponse({"error": "Set JARVIS_ADMIN_TOKEN on the server to use settings."}, status_code=503)
-    if request.headers.get("authorization", "") != f"Bearer {expected}":
+    given = request.headers.get("authorization", "")
+    given = given[7:].strip() if given.lower().startswith("bearer ") else ""
+    if not given or not hmac.compare_digest(given, expected):
         return JSONResponse({"error": "Wrong admin token."}, status_code=401)
     return None
 
@@ -1117,18 +1131,39 @@ def owner_keys() -> list[str]:
 
 
 def owner_authorized(given: str) -> bool:
-    keys = owner_keys()
-    return not keys or any(hmac.compare_digest(k, given or "") for k in keys)
+    """Admin token, manual worker token, or pairing-minted worker token.
+
+    Fail CLOSED: with none configured, task/memory/log/dashboard reads are
+    locked instead of public. JARVIS_BRIDGE_TOKEN (Muse's) is not an owner
+    key and never unlocks these reads.
+    """
+    if not given:
+        return False
+    if any(hmac.compare_digest(k, given) for k in owner_keys()):
+        return True
+    from bridge_pairing import paired_worker_ok
+    return paired_worker_ok(given, Path(DATA_DIR))
+
+
+# Routes with their own auth (bridge/worker tokens, pairing, admin) or a
+# public VAPID key only. Everything else under /api/ needs the owner key.
+_OWNER_GATE_EXEMPT = ("/api/bridge/", "/api/worker/", "/api/push/key")
 
 
 @app.middleware("http")
 async def owner_gate(request: Request, call_next):
-    """The API reads email, calendar and GitHub, so it needs the owner's key (the admin token) once one is set."""
+    """Task/memory/log/dashboard/chat reads need the owner's key, always."""
     path = request.url.path
-    if path.startswith("/api/") and not path.startswith("/api/worker/"):
+    if path.startswith("/api/") and not path.startswith(_OWNER_GATE_EXEMPT):
         auth = request.headers.get("authorization", "")
-        given = auth[7:] if auth.lower().startswith("bearer ") else ""
+        given = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
         if not owner_authorized(given):
+            from bridge_pairing import PairingStore
+            if not owner_keys() and not PairingStore(Path(DATA_DIR)).has_workers():
+                # Nothing configured at all: fail closed, name the fix.
+                return JSONResponse(
+                    {"error": "Locked. Set JARVIS_ADMIN_TOKEN on the server.",
+                     "locked": True}, status_code=503)
             return JSONResponse({"error": "Locked. Enter your Jarvis key.", "locked": True}, status_code=401)
     return await call_next(request)
 

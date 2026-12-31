@@ -788,6 +788,13 @@ class DesktopHandler(BaseHTTPRequestHandler):
                                            parsed.path.rsplit("/", 1)[-1])
                 response(self, 200 if task else 404, task or {"error": "No such task"})
                 return
+            if parsed.path == "/api/bridge/pairing":
+                try:
+                    import bridge_worker as _bw
+                    response(self, 200, _bw.pairing_state())
+                except Exception as exc:
+                    response(self, 200, {"status": "error", "error": str(exc)[:160]})
+                return
             if parsed.path == "/api/connectors":
                 response(self, 200, {"connectors": connector_status.status_list(self.state.settings)})
                 return
@@ -1077,10 +1084,18 @@ def main() -> int:
                 "kind": task.get("kind", "agent"),
                 "prompt": task.get("description", ""),
                 "payload": task.get("payload") or {}})
-        if _bw.start_bridge_thread(_bridge_execute, _st.actions.work_dir):
+        def _on_paired(token, server):
+            _st.api.token = token
+            _st.api.server_url = server
+        _bw.start_bridge_thread(
+            _bridge_execute, _st.actions.work_dir,
+            env_path=ENV_FILE or Path(__file__).resolve().parent / ".env",
+            on_paired=_on_paired)
+        if _bw.bridge_token():
             print("Muse bridge ON: polling Railway for Muse tasks.")
         else:
-            print("Muse bridge OFF: set JARVIS_WORKER_TOKEN in .env to enable.")
+            print("Muse bridge pairing: scan the QR code in the JARVIS "
+                  "window (or approve the code shown there) to connect.")
     except Exception as _exc:
         print(f"Muse bridge not started: {_exc}")
     if os.getenv("JARVIS_PC_POLL", "1") != "0":

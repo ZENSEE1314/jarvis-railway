@@ -340,6 +340,41 @@ addLog('jarvis','MARK XXXIX online, sir. Try: open video folder · move mouse to
 loadHealth();loadDashboard();loadSystem();
 setInterval(loadDashboard,2000);setInterval(loadHealth,20000);setInterval(loadSystem,5000);
 startMic();
+
+/* Muse bridge pairing: QR + code overlay while this PC is unpaired.
+   QR encodes only the server /pair URL with the short code, never a token. */
+(function bridgePairing(){
+  const box=document.createElement('div');
+  box.id='bridgePairing';
+  box.style.cssText='position:fixed;inset:0;z-index:9999;display:none;place-items:center;'
+    +'background:rgba(4,8,18,.88);font-family:system-ui,sans-serif';
+  box.innerHTML='<div style="background:#0d1526;border:1px solid #1e3a5f;border-radius:18px;'
+    +'padding:26px;width:min(92vw,400px);text-align:center;color:#e8f2ff">'
+    +'<h2 style="margin:0 0 6px;font-size:21px">Connect Muse to this PC</h2>'
+    +'<p style="color:#9db8d8;line-height:1.5;margin:0 0 14px">Scan with your phone, '
+    +'check the code matches, approve with your admin token. No token to type here.</p>'
+    +'<img id="bpQr" alt="Pairing QR code" style="width:230px;height:230px;background:#fff;'
+    +'border-radius:12px;padding:8px;box-sizing:border-box">'
+    +'<div id="bpCode" style="font-size:30px;font-weight:800;letter-spacing:4px;margin:14px 0 4px"></div>'
+    +'<div id="bpUrl" style="color:#9db8d8;font-size:13px;word-break:break-all"></div>'
+    +'<div id="bpMsg" style="color:#ffb84d;margin-top:10px;min-height:20px"></div></div>';
+  document.body.appendChild(box);
+  async function check(){
+    try{
+      const st=await (await fetch('/api/bridge/pairing')).json();
+      if(st.status==='paired'){box.style.display='none';return;}
+      box.style.display='grid';
+      const qr=document.getElementById('bpQr');
+      if(st.qr){qr.src=st.qr;qr.style.display='inline-block';}else{qr.style.display='none';}
+      document.getElementById('bpCode').textContent=st.user_code||'....-....';
+      document.getElementById('bpUrl').textContent=st.verification_url||st.server_url||'';
+      document.getElementById('bpMsg').textContent=
+        st.status==='error' ? ('Pairing server unreachable: '+(st.error||''))
+        : 'Waiting for approval... code refreshes every 10 minutes.';
+    }catch(e){/* local server hiccup: retry next tick */}
+  }
+  check(); setInterval(check,3000);
+})();
 </script>
 </body>
 </html>
