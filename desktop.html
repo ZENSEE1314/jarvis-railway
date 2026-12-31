@@ -244,7 +244,7 @@ async function openPanel(name){
         +'<button class="save" onclick="saveSettings(this)">Save settings</button><div class="empty" id="setsaved"></div>';
     }else if(name==='float'){
       $('drawerbody').innerHTML='<div class="row"><b>Float window</b><span>Small Jarvis window that stays on top of your work.</span><button onclick="toggleFloat()">Open float window</button></div>'
-        +'<div class="row"><b>Voice replies</b><span>Jarvis speaks chat answers aloud. Buttons never speak.</span><button onclick="voiceOn=!voiceOn;this.textContent=voiceOn?\'Voice: ON\':\'Voice: OFF\'">Voice: '+(voiceOn?'ON':'OFF')+'</button></div>'
+        +'<div class="row"><b>Voice replies</b><span>Jarvis speaks chat answers aloud. Buttons never speak.</span><button onclick="setVoice(!voiceOn);this.textContent=voiceOn?\'Voice: ON\':\'Voice: OFF\'">Voice: '+(voiceOn?'ON':'OFF')+'</button></div>'
         +'<div class="row"><b>Microphone</b><span>Wake word: say “Jarvis …”</span><button onclick="toggleMic();openPanel(\'float\')">'+(micOn?'Mic: ON':'Mic: OFF')+'</button></div>';
     }else if(name==='restart'){
       $('drawerbody').innerHTML='<div class="row"><b>Restart Jarvis UI</b><span>Reloads this window. Tasks and memory are saved and stay.</span><button onclick="location.reload()">Restart now</button></div>'
@@ -279,14 +279,17 @@ async function testConnector(id,btn){btn.textContent='Testing…';
 async function saveSettings(btn){btn.textContent='Saving…';
   const keys=['imap_host','imap_port','imap_user','imap_password','ics_url','github_token','whatsapp_owner','mcp_name','mcp_url','mcp_token','timezone'];
   const body={};keys.forEach(k=>{const el=$('set_'+k);if(el)body[k]=el.value;});
-  voiceOn=$('set_voice').value==='on';
+  voiceOn=$('set_voice').value==='on';body.voice=voiceOn?'on':'off';
+  try{localStorage.setItem('jarvisVoice',body.voice);}catch(e){}
   try{const d=await(await fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})).json();
     $('setsaved').textContent='Saved: '+((d.saved||[]).join(', ')||'no changes');
   }catch(e){$('setsaved').textContent='Save failed: '+e.message;}
   btn.textContent='Save settings';}
 document.addEventListener('keydown',e=>{if(e.key==='Escape')closePanel();});
 
-function speak(text){if(!voiceOn)return;try{fetch('/api/speak',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:String(text).slice(0,600)})});}catch(e){}}
+function speak(text){if(!voiceOn)return;try{fetch('/api/speak',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:String(text).slice(0,700)})});}catch(e){}}
+function setVoice(on){voiceOn=!!on;try{localStorage.setItem('jarvisVoice',voiceOn?'on':'off');}catch(e){}
+  try{fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({voice:voiceOn?'on':'off'})});}catch(e){}}
 function toggleFloat(){if(window.pywebview&&window.pywebview.api){window.pywebview.api.toggle_float();}else{alert('Float works in the JARVIS PC app window.');}}
 function toggleMic(){micOn=!micOn;
   $('micbtn').textContent=micOn?'🎙 MICROPHONE ACTIVE':'🎙 MICROPHONE OFF';
@@ -336,7 +339,30 @@ function handleFile(f){if(!f)return;$('filestate').textContent='Uploading: '+f.n
     ctx.shadowBlur=24;ctx.fillStyle='#ffb84d';ctx.beginPath();ctx.arc(cx,cy,7*devicePixelRatio,0,7);ctx.fill();ctx.shadowBlur=0;
     requestAnimationFrame(frame);})();})();
 
-addLog('jarvis','MARK XXXIX online, sir. Try: open video folder · move mouse to 500 400 · list skills');
+/* Startup briefing: Jarvis talks on open. Async with a hard timeout, so
+   the window is usable instantly even if weather/email/Railway are down.
+   Text goes to the Activity Log; voice follows the voice on/off setting. */
+let briefingDone=false;
+async function startupBriefing(){
+  if(briefingDone)return;briefingDone=true;
+  try{voiceOn=localStorage.getItem('jarvisVoice')!=='off';}catch(e){}
+  const line=addLog('jarvis','Jarvis online\u2026');
+  const show=t=>{line.innerHTML='<span class="jarvis">Jarvis: '+esc(t)+'</span>';lastReply=t;speak(t);};
+  try{
+    const ctl=new AbortController();const timer=setTimeout(()=>ctl.abort(),9000);
+    const d=await(await fetch('/api/briefing',{signal:ctl.signal})).json();
+    clearTimeout(timer);
+    if(typeof d.voice_on==='boolean'){voiceOn=d.voice_on;
+      try{localStorage.setItem('jarvisVoice',voiceOn?'on':'off');}catch(e){}}
+    if(d.email&&d.email.unread){const b=$('mailbadge');b.textContent=d.email.unread;b.style.display='';}
+    show(d.text||'Jarvis online. What can I do for you today, sir?');
+  }catch(e){
+    const h=Number(new Intl.DateTimeFormat('en-GB',{hour:'numeric',hour12:false,timeZone:'Asia/Jakarta'}).format(new Date()));
+    const g=h>=5&&h<12?'Good morning':h>=12&&h<18?'Good afternoon':'Good evening';
+    show('Jarvis online. '+g+', sir. I could not load your briefing right now. What can I do for you today, sir?');
+  }
+}
+startupBriefing();
 loadHealth();loadDashboard();loadSystem();
 setInterval(loadDashboard,2000);setInterval(loadHealth,20000);setInterval(loadSystem,5000);
 startMic();

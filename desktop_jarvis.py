@@ -29,6 +29,8 @@ from mark_tools import handle_mark_tool, open_target
 import connectors as connector_status
 import oauth_login
 import integrations
+import startup_briefing
+import weather as weather_service
 from settings_store import Settings
 from next_step import IMAGE_EXTS, VIDEO_EXTS, is_action, is_followup, queued_reply, upload_options
 
@@ -644,6 +646,34 @@ class DesktopState:
         }
         return remote
 
+    def briefing(self) -> dict[str, Any]:
+        """Startup briefing for the activity panel + voice (see
+        startup_briefing.py). Parallel + timed out, so opening Jarvis
+        never waits on weather/email/Railway. Email = headers only."""
+        st = self.settings
+
+        def email() -> Any:
+            if not (st.get("gmail_refresh_token") or
+                    (st.get("imap_host") and st.get("imap_user")
+                     and st.get("imap_password"))):
+                return None  # not set up yet
+            if st.get("gmail_refresh_token"):
+                return integrations.fetch_unread_oauth(
+                    st.get("imap_user"), oauth_login.gmail_access_token(st),
+                    limit=5)
+            return integrations.fetch_unread(
+                st.get("imap_host"), int(st.get("imap_port", "993") or 993),
+                st.get("imap_user"), st.get("imap_password"), limit=5)
+
+        result = startup_briefing.build_briefing(
+            weather_fn=lambda: weather_service.get_weather(
+                lat=1.13, lon=104.05, place="Batam"),
+            email_fn=email,
+            jobs_fn=self.dashboard)
+        result["voice_on"] = st.get("voice", "on").lower() not in (
+            "off", "0", "false", "no")
+        return result
+
     def execute_queued_task(self, task: dict[str, Any]) -> tuple[bool, str, str]:
         """Run one queued task. Returns (ok, result, error)."""
         kind = task.get("kind", "agent")
@@ -811,6 +841,9 @@ class DesktopHandler(BaseHTTPRequestHandler):
                 response(self, 200, "<h2>" + result.get("detail", "Done") +
                          "</h2><p>Close this tab, go back to Jarvis Connectors.</p>",
                          "text/html; charset=utf-8"); return
+            if parsed.path == "/api/briefing":
+                response(self, 200, self.state.briefing())
+                return
             if parsed.path == "/api/email":
                 st = self.state.settings
                 if not (st.get("gmail_refresh_token") or
