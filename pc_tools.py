@@ -261,6 +261,9 @@ def make_tools(work_dir: Path, approve: Callable[[str], bool] | None = None) -> 
         "screenshot": {"description": "Take a screenshot of the PC screen, saved in the Jarvis work folder.",
                        "parameters": {"type": "object", "properties": {"name": {"type": "string"}}},
                        "run": lambda a: desktop_control.screenshot(work_dir, str(a.get("name", "")))},
+        "screen_agent": {"description": "Autonomous screen loop: screenshot, vision-plan, click/type, verify, repeat until done. Use for GUI tasks on Zen's PC.",
+                         "parameters": str_param("task", "What to do on screen"),
+                         "run": lambda a: __import__("screen_agent").run_screen_agent(str(a.get("task", "")), work_dir)[1]},
         "open": {"description": "Open an app, file, folder, or URL on this PC.",
                  "parameters": str_param("target", "App name, path, or URL"), "run": _open_safe},
     }

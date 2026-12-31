@@ -22,8 +22,8 @@ from pathlib import Path
 from typing import Any
 
 STATES = ("waiting", "pending", "running", "done", "failed")
-ETA_SECONDS = {"agent": 180, "face_swap": 600, "install_face_swap": 900, "self_upgrade": 300}
-KINDS = ("agent", "face_swap", "install_face_swap", "self_upgrade")
+ETA_SECONDS = {"agent": 180, "face_swap": 600, "install_face_swap": 900, "self_upgrade": 300, "screen_agent": 300}
+KINDS = ("agent", "face_swap", "install_face_swap", "self_upgrade", "screen_agent")
 
 
 def queue_root(work_dir: Path) -> Path:

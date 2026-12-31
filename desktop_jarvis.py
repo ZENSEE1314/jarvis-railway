@@ -425,6 +425,12 @@ class DesktopState:
         lowered = text.lower().strip().rstrip(".!")
         if is_followup(text):
             return self._resume_next(), True
+        screen_match = re.match(r"^(?:screen agent|control my pc(?: and)?|on my screen)[:\s]+(.+)$", text, re.I)
+        if screen_match:
+            task = task_queue.enqueue(self.actions.work_dir, screen_match.group(1).strip(),
+                                      kind="screen_agent", source="zen")
+            return queued_reply(task, "screenshot -> plan -> act -> verify on your screen: "
+                                + screen_match.group(1).strip()), True
         pending = self._pending_uploads()
         if pending and is_action(text) and "face" not in lowered:
             self._save_pending([])
@@ -618,6 +624,10 @@ class DesktopState:
         if kind == "install_face_swap":
             result = install_face_swap(self.actions.work_dir)
             return ("installed" in result.lower()), result, ""
+        if kind == "screen_agent":
+            from screen_agent import run_screen_agent
+            ok, msg = run_screen_agent(str(task.get("prompt", "")), self.actions.work_dir)
+            return ok, msg if ok else "", "" if ok else msg
         if kind == "self_upgrade":
             result = self_upgrade()
             return ("failed" not in result.lower() and "stopped" not in result.lower()), result, ""
