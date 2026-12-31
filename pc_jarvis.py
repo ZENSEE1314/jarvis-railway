@@ -183,7 +183,29 @@ class PcActions:
         folder = today_dir(self.work_dir) / task_id
         folder.mkdir(parents=True, exist_ok=True)
 
-        result = self.run_command(description)
+        # Muse -> Railway task -> this PC: run the real agent loop (tools,
+        # verify), not just open/note regex commands. Falls back to the
+        # simple command handler only if no free model is configured.
+        result = ""
+        status_text = "done"
+        try:
+            from agent_loop import agent_status, run_agent
+            if agent_status()["configured"]:
+                agent = run_agent(description, self.work_dir)
+                if agent["ok"]:
+                    result = agent["reply"]
+                    if agent.get("steps"):
+                        result += "\nSteps: " + "; ".join(
+                            f"{step['tool']}: {step['result'][:120]}"
+                            for step in agent["steps"])
+                else:
+                    status_text = "error"
+                    result = agent.get("error") or "agent failed"
+        except Exception as exc:
+            status_text = "error"
+            result = f"Agent error: {exc}"
+        if not result:
+            result = self.run_command(description)
         summary_path = folder / "result.md"
         summary_path.write_text(
             "\n".join(
@@ -192,7 +214,7 @@ class PcActions:
                     "",
                     f"- Task: {task.get('title', '')}",
                     f"- Agent: {task.get('agent_id', '')}",
-                    f"- Status: done",
+                    f"- Status: {status_text}",
                     f"- Result: {result}",
                     "",
                     "## Original Request",
@@ -203,7 +225,7 @@ class PcActions:
             ),
             encoding="utf-8",
         )
-        return "done", result, str(summary_path)
+        return status_text, result, str(summary_path)
 
 
 def foreground_window_title() -> str:
@@ -304,6 +326,11 @@ def interactive(api: JarvisApi, actions: PcActions, worker_id: str) -> None:
 
 
 def main() -> int:
+    try:
+        from jarvis_env import load_env
+        load_env()
+    except Exception:
+        pass
     parser = argparse.ArgumentParser(description="Run local PC JARVIS worker.")
     parser.add_argument("--server", default=os.getenv("JARVIS_SERVER_URL", DEFAULT_SERVER))
     parser.add_argument("--token", default=os.getenv("JARVIS_WORKER_TOKEN", ""))
@@ -317,7 +344,7 @@ def main() -> int:
     args = parser.parse_args()
 
     api = JarvisApi(args.server, args.token)
-    actions = PcActions(Path(args.work_dir), speak_enabled=args.speak)
+    actions = PcActions(Path(os.path.expandvars(os.path.expanduser(args.work_dir))), speak_enabled=args.speak)
     api.activity(args.worker_id, "pc_worker_online", f"PC worker online. Work folder: {actions.work_dir}")
 
     if args.awareness:

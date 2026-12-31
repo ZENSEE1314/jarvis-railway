@@ -19,8 +19,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from agent_loop import run_agent
+from agent_loop import agent_status, run_agent
+import task_queue
+from jarvis_env import load_env
+from self_upgrade import install_face_swap, self_upgrade
 from mark_tools import handle_mark_tool
+
+ENV_FILE = load_env()  # .env next to this file / cwd; real env vars win
 from pc_jarvis import DEFAULT_SERVER, DEFAULT_WORK_DIR, JarvisApi, PcActions, poll_once
 
 
@@ -40,6 +45,7 @@ def normalize(value: str) -> str:
 
 class LocalBrain:
     def __init__(self, work_dir: Path):
+        self._lock = threading.Lock()
         self.root = work_dir / "brain"
         self.root.mkdir(parents=True, exist_ok=True)
         self.memory_file = self.root / "memory.json"
@@ -51,22 +57,31 @@ class LocalBrain:
         if not path.exists():
             return default
         try:
-            return json.loads(path.read_text(encoding="utf-8"))
-        except json.JSONDecodeError:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, OSError):
             return default
+        # A hand-edited / half-written file must not crash every chat.
+        if isinstance(default, list) and not isinstance(data, list):
+            return default
+        return data
 
     def _write(self, path: Path, data: Any) -> None:
-        tmp = path.with_suffix(path.suffix + ".tmp")
+        tmp = path.with_suffix(path.suffix + f".{threading.get_ident()}.tmp")
         tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
         tmp.replace(path)
 
     def remember(self, text: str, source: str = "user") -> dict[str, Any] | None:
+        with self._lock:
+            return self._remember(text, source)
+
+    def _remember(self, text: str, source: str = "user") -> dict[str, Any] | None:
         clean = text.strip()
         if len(clean) < 3:
             return None
         key = normalize(clean)[:200]
         memories = self._read(self.memory_file, [])
         now = datetime.now().isoformat(timespec="seconds")
+        memories = [m for m in memories if isinstance(m, dict) and m.get("key")]
         for item in memories:
             if item["key"] == key:
                 item["text"] = clean
@@ -81,6 +96,10 @@ class LocalBrain:
         return item
 
     def log_chat(self, user_text: str, reply: str, mode: str) -> None:
+        with self._lock:
+            self._log_chat(user_text, reply, mode)
+
+    def _log_chat(self, user_text: str, reply: str, mode: str) -> None:
         history = self._read(self.chat_file, [])
         history.append(
             {
@@ -97,12 +116,24 @@ class LocalBrain:
         memories = self._read(self.memory_file, [])
         scored = []
         for item in memories:
+            if not isinstance(item, dict):
+                continue
             haystack = item.get("key", "")
             score = sum(1 for term in terms if term in haystack)
             if score:
                 scored.append((score, item))
         scored.sort(key=lambda pair: (pair[0], pair[1].get("updated_at", "")), reverse=True)
         return [item for _, item in scored[:limit]]
+
+    def recent_chat(self, limit: int = 6) -> list[dict[str, str]]:
+        """Last exchanges as model history, so follow-ups have context."""
+        history = self._read(self.chat_file, [])
+        messages: list[dict[str, str]] = []
+        for item in history[-limit:]:
+            if isinstance(item, dict) and item.get("user") and item.get("reply"):
+                messages.append({"role": "user", "content": str(item["user"])[:2000]})
+                messages.append({"role": "assistant", "content": str(item["reply"])[:2000]})
+        return messages
 
     def recent(self, limit: int = 8) -> list[dict[str, Any]]:
         return self._read(self.memory_file, [])[-limit:]
@@ -210,11 +241,40 @@ class DesktopState:
         self.polling = False
         self.poll_thread: threading.Thread | None = None
 
-    def offline_reply(self, text: str) -> tuple[str, bool]:
-        lowered = text.lower().strip()
-        self.brain.remember(text, "user")
+    def offline_reply(self, text: str, agent_available: bool = False) -> tuple[str, bool]:
+        """Exact local commands only.
 
-        if any(phrase in lowered for phrase in ["find skill", "install skill", "add skill", "get skill", "find tool", "install tool", "add tool"]):
+        When the agent loop is configured it must get real tasks: the regex
+        handlers below used to hijack "open Blender and make...", "find a
+        better...", "schedule..." before the model ever saw them. And every
+        message was saved as "memory", drowning real facts in chat noise.
+        """
+        lowered = text.lower().strip().rstrip(".!")
+
+        if lowered in {"upgrade yourself", "update yourself", "upgrade jarvis",
+                       "update jarvis", "self upgrade"}:
+            return self_upgrade(), True
+        if lowered == "install face swap":
+            return ("Face swap install downloads FaceFusion (large) into the Jarvis "
+                    "Work folder and installs it for your GPU. It runs as a background "
+                    "task. Say 'install face swap confirm' to start it."), True
+        if lowered == "install face swap confirm":
+            task = task_queue.enqueue(self.actions.work_dir, "Install FaceFusion",
+                                      kind="install_face_swap", source="zen")
+            return (f"Installing face swap in the background (task {task['id']}). "
+                    "Ask 'task status' later, or check the Jarvis Work folder."), True
+        if lowered in {"task status", "tasks", "show tasks"}:
+            tasks = task_queue.list_tasks(self.actions.work_dir, limit=8)
+            if not tasks:
+                return "No queued tasks.", True
+            return "\n".join(
+                f"- {t['id']} {t.get('status')} {t.get('kind')}: "
+                f"{str(t.get('prompt', ''))[:60]}"
+                + (f" | {str(t.get('result') or t.get('error'))[:100]}"
+                   if t.get("status") in ("done", "failed") else "")
+                for t in tasks), True
+
+        if not agent_available and any(phrase in lowered for phrase in ["find skill", "install skill", "add skill", "get skill", "find tool", "install tool", "add tool"]):
             skill = self.brain.add_missing_skill(text, "User asked JARVIS to find or add a capability.")
             return (
                 "I logged this as a missing skill to add next.\n"
@@ -222,10 +282,10 @@ class DesktopState:
                 f"GitHub search: {skill['search']}"
             ), True
 
-        mark_reply, mark_handled = handle_mark_tool(text)
-        if mark_handled:
-            self.brain.remember(f"Mark tool result for '{text}': {mark_reply}", "mark_tool")
-            return mark_reply, True
+        if not agent_available:
+            mark_reply, mark_handled = handle_mark_tool(text)
+            if mark_handled:
+                return mark_reply, True
 
         if lowered in {"hi", "hello", "hey", "jarvis"}:
             return "Yes Sir. I am here, listening from your PC.", True
@@ -234,11 +294,11 @@ class DesktopState:
         if lowered in {"date", "today", "what date is it", "what is today"}:
             return f"Today is {datetime.now().strftime('%A, %B %d, %Y')}.", True
 
-        if re.match(r"^(open|launch|start)\s+", lowered):
+        if not agent_available and re.match(r"^(open|launch|start)\s+", lowered):
             return self.actions.run_command(text), True
         if any(phrase in lowered for phrase in ["open work folder", "show work folder", "where is my work folder"]):
             return self.actions.run_command("work folder"), True
-        if re.match(r"^(save note|take note|note)\s+", lowered):
+        if not agent_available and re.match(r"^(save note|take note|note)\s+", lowered):
             note_text = re.sub(r"^(save note|take note|note)\s+", "note ", text, flags=re.I)
             result = self.actions.run_command(note_text)
             self.brain.remember(text, "note")
@@ -252,7 +312,7 @@ class DesktopState:
                 for item in reminders[-10:]
             ]
             return "Your local reminders:\n" + "\n".join(lines), True
-        if any(word in lowered for word in ["remind", "reminder", "schedule", "calendar", "appointment", "meeting"]):
+        if re.match(r"^(jarvis[,\s]+)?(please\s+)?(remind me|set (a )?reminder|add (a )?reminder|schedule)\b", lowered):
             title = text.strip()
             title = re.sub(r"^(jarvis\s+)?(please\s+)?", "", title, flags=re.I).strip()
             title = re.sub(r"^(remind\s+me\s+to|remind\s+me|remind|set\s+a\s+reminder\s+to|set\s+reminder\s+to|set\s+a\s+reminder|set\s+reminder|schedule\s+a\s+meeting|schedule|add\s+a\s+reminder|add\s+reminder)\b", "", title, flags=re.I).strip()
@@ -314,6 +374,55 @@ class DesktopState:
         }
         return remote
 
+    def execute_queued_task(self, task: dict[str, Any]) -> tuple[bool, str, str]:
+        """Run one queued task. Returns (ok, result, error)."""
+        kind = task.get("kind", "agent")
+        payload = task.get("payload") or {}
+        if kind == "face_swap":
+            from face_swap import run_face_swap
+            result = run_face_swap(str(payload.get("source", "")),
+                                   str(payload.get("target", "")),
+                                   str(payload.get("output", "")),
+                                   self.actions.work_dir)
+            return ("done" in result.lower() or "Face swap done" in result), result, ""
+        if kind == "install_face_swap":
+            result = install_face_swap(self.actions.work_dir)
+            return ("installed" in result.lower()), result, ""
+        if kind == "self_upgrade":
+            result = self_upgrade()
+            return ("failed" not in result.lower() and "stopped" not in result.lower()), result, ""
+        agent = run_agent(str(task.get("prompt", "")), self.actions.work_dir,
+                          history=self.brain.recent_chat())
+        if agent["ok"]:
+            return True, agent["reply"], ""
+        return False, "", agent.get("error") or "agent failed"
+
+    def start_task_worker(self, interval: int = 5) -> None:
+        """Background worker for the Muse/Zen task queue (file + API)."""
+        if getattr(self, "_task_worker_on", False):
+            return
+        self._task_worker_on = True
+
+        def loop() -> None:
+            import time
+            while self._task_worker_on:
+                try:
+                    task = task_queue.claim_next(self.actions.work_dir)
+                except Exception:
+                    task = None
+                if task is None:
+                    time.sleep(interval)
+                    continue
+                try:
+                    ok, result, error = self.execute_queued_task(task)
+                except Exception as exc:
+                    ok, result, error = False, "", str(exc)
+                task_queue.finish(self.actions.work_dir, task, ok, result, error)
+                self.brain.log_chat(f"[task {task['id']}] {task.get('prompt', '')}",
+                                    result or error, "task")
+
+        threading.Thread(target=loop, daemon=True).start()
+
     def start_polling(self, interval: int = 20) -> None:
         if self.polling:
             return
@@ -361,21 +470,76 @@ class DesktopHandler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         parsed = urllib.parse.urlparse(self.path)
-        if parsed.path in {"/", "/desktop"}:
-            response(self, 200, DESKTOP_HTML.read_text(encoding="utf-8"), "text/html; charset=utf-8")
-            return
-        if parsed.path == "/api/dashboard":
-            response(self, 200, self.state.dashboard())
-            return
-        if parsed.path == "/api/health":
-            response(self, 200, self.state.api.request("GET", "/health"))
+        try:
+            if parsed.path in {"/", "/desktop"}:
+                if not DESKTOP_HTML.is_file():
+                    response(self, 500, {"error": f"desktop.html missing next to desktop_jarvis.py ({DESKTOP_HTML})"})
+                    return
+                response(self, 200, DESKTOP_HTML.read_text(encoding="utf-8"), "text/html; charset=utf-8")
+                return
+            if parsed.path == "/api/dashboard":
+                response(self, 200, self.state.dashboard())
+                return
+            if parsed.path == "/api/agent-status":
+                response(self, 200, {**agent_status(),
+                                     "env_file": str(ENV_FILE) if ENV_FILE else None,
+                                     "work_dir": str(self.state.actions.work_dir)})
+                return
+            if parsed.path == "/api/tasks":
+                response(self, 200, {"tasks": task_queue.list_tasks(
+                    self.state.actions.work_dir)})
+                return
+            if parsed.path.startswith("/api/tasks/"):
+                task = task_queue.get_task(self.state.actions.work_dir,
+                                           parsed.path.rsplit("/", 1)[-1])
+                response(self, 200 if task else 404, task or {"error": "No such task"})
+                return
+            if parsed.path == "/api/health":
+                remote = self.state.api.request("GET", "/health")
+                if not isinstance(remote, dict):
+                    remote = {}
+                status = agent_status()
+                remote.setdefault("status", "local")
+                remote["agent"] = status
+                if status["providers"]:
+                    remote["model"] = status["providers"][0]["models"][0]
+                response(self, 200, remote)
+                return
+        except Exception as exc:
+            response(self, 500, {"error": f"Desktop JARVIS error: {exc}"})
             return
         response(self, 404, {"error": "Not found"})
 
     def do_POST(self) -> None:
-        length = int(self.headers.get("Content-Length", "0"))
-        payload = json.loads(self.rfile.read(length).decode("utf-8") or "{}")
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            payload = json.loads(self.rfile.read(length).decode("utf-8") or "{}")
+            if not isinstance(payload, dict):
+                raise ValueError("JSON object expected")
+        except Exception:
+            response(self, 400, {"error": "Bad request body"})
+            return
         parsed = urllib.parse.urlparse(self.path)
+
+        if parsed.path == "/api/tasks":
+            # Muse -> JARVIS bridge. Localhost only; if JARVIS_TASK_TOKEN is
+            # set in .env, callers must send it as X-Jarvis-Token.
+            expected = os.getenv("JARVIS_TASK_TOKEN", "").strip()
+            if expected and self.headers.get("X-Jarvis-Token", "") != expected:
+                response(self, 401, {"error": "Bad or missing X-Jarvis-Token"})
+                return
+            try:
+                task = task_queue.enqueue(
+                    self.state.actions.work_dir,
+                    str(payload.get("prompt", "")),
+                    kind=str(payload.get("kind", "agent")),
+                    source=str(payload.get("source", "muse")),
+                    payload=payload.get("payload") if isinstance(payload.get("payload"), dict) else {})
+            except ValueError as exc:
+                response(self, 400, {"error": str(exc)})
+                return
+            response(self, 202, task)
+            return
 
         if parsed.path == "/api/chat":
             text = str(payload.get("text", "")).strip()
@@ -383,7 +547,8 @@ class DesktopHandler(BaseHTTPRequestHandler):
                 response(self, 400, {"error": "No text"})
                 return
 
-            local_reply, handled = self.state.offline_reply(text)
+            status = agent_status()
+            local_reply, handled = self.state.offline_reply(text, agent_available=status["configured"])
             if handled:
                 self.state.brain.log_chat(text, local_reply, "offline")
                 try:
@@ -393,15 +558,35 @@ class DesktopHandler(BaseHTTPRequestHandler):
                 response(self, 200, {"response": local_reply, "local": True, "mode": "offline"})
                 return
 
-            # Agent loop on this PC: the free gateway model calls PC tools,
-            # sees results, verifies, then answers. Falls through to the
-            # Railway chat when no gateway key is configured locally.
-            if os.getenv("FREELLM_API_KEY"):
-                agent = run_agent(text, self.state.actions.work_dir)
+            # Agent loop on this PC: free models call PC tools, see results,
+            # verify, then answer. History + memory go with it, and a
+            # failure is shown to Zen (with the real reason) instead of
+            # silently falling through to a generic Railway reply.
+            agent_error = ""
+            if status["configured"]:
+                history = self.state.brain.recent_chat()
+                matches = self.state.brain.search(text, limit=3)
+                if matches:
+                    history.insert(0, {"role": "system", "content": "Local memory:\n" +
+                                       "\n".join(f"- {item['text']}" for item in matches)})
+                try:
+                    agent = run_agent(text, self.state.actions.work_dir, history=history)
+                except Exception as exc:
+                    agent = {"ok": False, "reply": "", "steps": [], "error": str(exc)}
                 if agent["ok"] and agent["reply"]:
                     self.state.brain.log_chat(text, agent["reply"], "agent")
                     response(self, 200, {"response": agent["reply"], "local": True,
                                          "mode": "agent", "steps": agent["steps"]})
+                    return
+                agent_error = agent.get("error") or "agent gave no reply"
+                if agent.get("steps"):
+                    done = "; ".join(f"{step['tool']}: {step['result'][:120]}"
+                                     for step in agent["steps"])
+                    reply = f"I did part of it, then stopped. {agent_error}\nSteps: {done}"
+                    self.state.brain.log_chat(text, reply, "agent-partial")
+                    response(self, 200, {"response": reply, "local": True,
+                                         "mode": "agent", "steps": agent["steps"],
+                                         "error": agent_error})
                     return
 
             memory_matches = self.state.brain.search(text, limit=3)
@@ -419,6 +604,10 @@ class DesktopHandler(BaseHTTPRequestHandler):
                     )
                 else:
                     ai_text = "The online model is unavailable. I saved this to my local brain and can still handle PC actions, notes, memory, files, and reminders."
+            if agent_error:
+                ai_text = f"[PC agent failed: {agent_error}]\n{ai_text}"
+            elif not status["configured"] and status["hint"]:
+                ai_text = f"[PC agent off: {status['hint']}]\n{ai_text}"
             self.state.brain.log_chat(text, ai_text, "online")
             response(self, 200, {"response": ai_text, "local": False, "mode": "online", "dashboard": data.get("dashboard")})
             return
@@ -451,26 +640,50 @@ def main() -> int:
     parser.add_argument("--server", default=os.getenv("JARVIS_SERVER_URL", DEFAULT_SERVER))
     parser.add_argument("--token", default=os.getenv("JARVIS_WORKER_TOKEN", ""))
     parser.add_argument("--work-dir", default=os.getenv("JARVIS_WORK_DIR", str(DEFAULT_WORK_DIR)))
-    parser.add_argument("--port", type=int, default=int(os.getenv("JARVIS_DESKTOP_PORT", "8765")))
+    try:
+        default_port = int(os.getenv("JARVIS_DESKTOP_PORT", "8765"))
+    except ValueError:
+        default_port = 8765
+    parser.add_argument("--port", type=int, default=default_port)
     parser.add_argument("--no-open", action="store_true")
-    parser.add_argument("--speak", action="store_true", default=True)
+    parser.add_argument("--speak", action=argparse.BooleanOptionalAction, default=True)
     args = parser.parse_args()
 
-    DesktopHandler.state = DesktopState(args.server, args.token, Path(args.work_dir), args.speak)
-    DesktopHandler.state.brain.remember(
-        f"Desktop JARVIS started. Work folder: {DesktopHandler.state.actions.work_dir}",
-        "system",
-    )
-    DesktopHandler.state.api.activity(
-        DesktopHandler.state.worker_id,
-        "desktop_online",
-        f"Desktop JARVIS online. Work folder: {DesktopHandler.state.actions.work_dir}",
-    )
+    # Expand %USERPROFILE% / ~ that env.example-style values may contain.
+    work_dir = Path(os.path.expandvars(os.path.expanduser(args.work_dir)))
+    DesktopHandler.state = DesktopState(args.server, args.token, work_dir, args.speak)
+    # Railway ping in the background: it used to block startup for up to
+    # 60s when Railway was slow/down, so JARVIS looked dead on launch.
+    threading.Thread(
+        target=DesktopHandler.state.api.activity,
+        args=(DesktopHandler.state.worker_id, "desktop_online",
+              f"Desktop JARVIS online. Work folder: {work_dir}"),
+        daemon=True,
+    ).start()
 
-    server = ThreadingHTTPServer(("127.0.0.1", args.port), DesktopHandler)
+    try:
+        server = ThreadingHTTPServer(("127.0.0.1", args.port), DesktopHandler)
+    except OSError as exc:
+        print(f"Cannot start on port {args.port}: {exc}")
+        print("JARVIS may already be running. Close the old window, or run:")
+        print("  python desktop_jarvis.py --port 8766")
+        return 1
+    DesktopHandler.state.start_task_worker()
+    if os.getenv("JARVIS_PC_POLL", "1") != "0":
+        # Muse tasks JARVIS remotely via Railway: poll, run agent on PC,
+        # complete with the result. JARVIS_PC_POLL=0 turns this off.
+        DesktopHandler.state.start_polling()
     url = f"http://127.0.0.1:{args.port}/desktop"
-    print(f"Desktop JARVIS running at {url}")
-    print("Close this window to stop it.")
+    status = agent_status()
+    print(f"Desktop JARVIS running at {url}", flush=True)
+    print(f"Work folder: {work_dir}", flush=True)
+    print(f".env: {ENV_FILE if ENV_FILE else 'not found (copy env.example to .env next to desktop_jarvis.py)'}")
+    if status["configured"]:
+        chain = " -> ".join(f"{p['name']} ({p['models'][0]})" for p in status["providers"])
+        print(f"PC agent: ON, free models: {chain}")
+    else:
+        print(f"PC agent: OFF. {status['hint']}")
+    print("Close this window to stop it.", flush=True)
     if not args.no_open:
         webbrowser.open(url)
     try:
