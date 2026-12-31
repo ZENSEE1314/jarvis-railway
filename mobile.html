@@ -299,6 +299,7 @@ if (!config.serverUrl && location.hostname !== 'localhost') {
 document.getElementById('cfgServer').value = config.serverUrl;
 document.getElementById('cfgGemini').value = config.geminiKey;
 document.getElementById('cfgName').value = config.name;
+document.getElementById('cfgKey').value = config.key || '';
 
 function toggleSettings(){ document.getElementById('settings').classList.toggle('open') }
 
@@ -306,6 +307,7 @@ function saveConfig(){
   config.serverUrl = document.getElementById('cfgServer').value.trim().replace(/\/$/,'');
   config.geminiKey = document.getElementById('cfgGemini').value.trim();
   config.name = document.getElementById('cfgName').value.trim() || 'Sir';
+  config.key = document.getElementById('cfgKey').value.trim();
   localStorage.setItem('jarvis_cfg2', JSON.stringify(config));
   toggleSettings();
   addMsg('system', 'Settings saved.');
@@ -360,7 +362,7 @@ async function callServer(text, imageB64){
 
   const r = await fetch(config.serverUrl + '/api/chat', {
     method: 'POST',
-    headers: {'Content-Type': 'application/json'},
+    headers: authHeaders({'Content-Type': 'application/json'}),
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(120000)
   });
@@ -482,10 +484,15 @@ function showView(name){
 function apiBase(){
   return config.serverUrl || location.origin;
 }
+function authHeaders(extra){
+  const h = Object.assign({}, extra || {});
+  if(config.key) h['Authorization'] = 'Bearer ' + config.key;
+  return h;
+}
 
 async function loadDashboard(showErrors = true){
   try{
-    const r = await fetch(apiBase() + '/api/dashboard', {signal: AbortSignal.timeout(8000)});
+    const r = await fetch(apiBase() + '/api/dashboard', {headers: authHeaders(), signal: AbortSignal.timeout(8000)});
     const data = await r.json();
     renderDashboard(data);
   }catch(e){
@@ -566,16 +573,16 @@ function keepRefreshing(data){
 }
 
 async function retryTask(id){
-  try{ await fetch(apiBase() + '/api/tasks/' + id + '/retry', {method: 'POST'}); watchTask(id); loadDashboard(false); }
+  try{ await fetch(apiBase() + '/api/tasks/' + id + '/retry', {method: 'POST', headers: authHeaders()}); watchTask(id); loadDashboard(false); }
   catch(e){ addMsg('system', 'Could not run the task again: ' + e.message); }
 }
 async function deleteTask(id){
-  try{ await fetch(apiBase() + '/api/tasks/' + id, {method: 'DELETE'}); loadDashboard(false); }
+  try{ await fetch(apiBase() + '/api/tasks/' + id, {method: 'DELETE', headers: authHeaders()}); loadDashboard(false); }
   catch(e){ addMsg('system', 'Could not remove the task: ' + e.message); }
 }
 async function testConnector(id, btn){
   const label = btn.textContent; btn.textContent = 'Testing...'; btn.disabled = true;
-  try{ await fetch(apiBase() + '/api/connectors/' + id + '/test', {method: 'POST', signal: AbortSignal.timeout(60000)}); }
+  try{ await fetch(apiBase() + '/api/connectors/' + id + '/test', {method: 'POST', headers: authHeaders(), signal: AbortSignal.timeout(60000)}); }
   catch(e){ addMsg('system', 'Connector test failed: ' + e.message); }
   btn.textContent = label; btn.disabled = false;
   loadDashboard(false);
@@ -589,7 +596,7 @@ function watchTask(id){
   const started = Date.now();
   const poll = async () => {
     try{
-      const task = await (await fetch(apiBase() + '/api/tasks/' + id)).json();
+      const task = await (await fetch(apiBase() + '/api/tasks/' + id, {headers: authHeaders()})).json();
       if(task.status === 'done'){
         watchedTasks.delete(id);
         addMsg('jarvis', 'Finished, Sir.\n\n' + (task.result || ''));

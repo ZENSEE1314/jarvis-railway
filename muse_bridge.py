@@ -35,7 +35,7 @@ KINDS = ("agent", "screen_agent", "face_swap", "install_face_swap",
 def _remote(method: str, path: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
     token = os.getenv("JARVIS_BRIDGE_TOKEN", "").strip()
     if not token:
-        raise SystemExit("Set JARVIS_BRIDGE_TOKEN (same value as Railway + PC .env).")
+        raise SystemExit("Set JARVIS_BRIDGE_TOKEN (same value as Railway; never on the PC).")
     base = os.getenv("JARVIS_SERVER_URL", DEFAULT_SERVER).rstrip("/")
     req = urllib.request.Request(
         base + path, method=method,
