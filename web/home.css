@@ -1,35 +1,56 @@
 /* Jarvis Home screen: the orb, the cards, and the little dialogs around them. */
 body.home-active .orb-container { display: none; }
-body.home-active .header { padding-bottom: 6px; }
+body.home-active .header { padding: 8px 12px 6px; }
+body.home-active .header h1 { font-size: 16px; letter-spacing: 5px; }
+body.home-active .header .sub { display: none; }
+body.home-active .settings-toggle { top: 8px; }
+body.home-active .status-bar { margin-top: 2px; }
 
-.home { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 6px 14px 18px;
-  display: flex; flex-direction: column; gap: 12px; }
-.home-top { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; padding-top: 4px; }
-#homeGreeting { font-size: 15px; letter-spacing: .5px; color: var(--text); }
-#homeClock { font-size: 13px; color: var(--cyan); letter-spacing: 2px; font-variant-numeric: tabular-nums; }
+/* The Home screen is a column that never overflows the phone: the widgets and orb stay put and only the reply text scrolls. */
+.home { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; padding: 6px 12px 8px; overflow: hidden; }
+.home > * { flex-shrink: 0; }
+.home-top { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+#homeGreeting { font-size: 14px; letter-spacing: .5px; color: var(--text); }
+#homeClock { font-size: 12px; color: var(--cyan); letter-spacing: 2px; font-variant-numeric: tabular-nums; }
 
-.orb-stage { position: relative; align-self: center; width: min(70vw, 42vh, 320px); aspect-ratio: 1; flex-shrink: 0;
-  touch-action: none; user-select: none; -webkit-user-select: none; cursor: pointer; }
+.widgets { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.tile { background: var(--card); border: 1px solid #202b38; border-radius: 12px; padding: 8px 9px; text-align: left; color: var(--text);
+  font-family: inherit; cursor: pointer; display: flex; flex-direction: column; gap: 2px; min-height: 76px; min-width: 0; }
+.tile:active { border-color: var(--cyan); }
+.tl { font-size: 8px; letter-spacing: 2px; color: var(--cyan); }
+.tv { font-size: 19px; font-weight: 400; line-height: 1.15; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tv.warn { color: var(--orange); } .tv.bad { color: var(--red); } .tv.good { color: var(--green); }
+.ts { font-size: 10px; line-height: 1.3; color: #8aa3b2; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+
+.orb-stage { position: relative; align-self: center; width: min(52vw, 30vh, 260px); aspect-ratio: 1; flex-shrink: 0;
+  touch-action: none; user-select: none; -webkit-user-select: none; cursor: pointer; margin-bottom: 14px; }
 #orbCanvas { width: 100%; height: 100%; display: block; }
-#orbHint { position: absolute; left: 0; right: 0; bottom: -2px; text-align: center; font-size: 11px; letter-spacing: 2px;
-  color: var(--cyan); text-transform: uppercase; opacity: .85; pointer-events: none; }
+#orbHint { position: absolute; left: 0; right: 0; bottom: -16px; text-align: center; font-size: 10px; letter-spacing: 2px;
+  color: var(--cyan); text-transform: uppercase; opacity: .85; pointer-events: none; white-space: nowrap; }
 #orbHint.pulse { animation: hintPulse 2s ease-in-out infinite; }
 @keyframes hintPulse { 0%, 100% { opacity: .35 } 50% { opacity: 1 } }
+@media (max-height: 640px) { .orb-stage { width: min(40vw, 22vh, 160px); } }
 
-.home-reply { min-height: 44px; text-align: center; font-size: 14px; line-height: 1.5; color: var(--text);
-  padding: 0 6px; white-space: pre-wrap; word-break: break-word; }
+.home-reply { flex: 1 1 auto; min-height: 56px; overflow-y: auto; -webkit-overflow-scrolling: touch; text-align: left; font-size: 14px; line-height: 1.55;
+  color: var(--text); padding: 8px 12px; background: rgba(19, 24, 32, .55); border: 1px solid #1a2330; border-radius: 12px;
+  white-space: pre-wrap; word-break: break-word; }
+.home-reply:empty { display: none; }
 .home-reply.interim { color: var(--dim); font-style: italic; }
 .home-reply a { color: var(--cyan); }
-.home-reply img { max-width: 100%; max-height: 220px; border-radius: 10px; margin-top: 8px; }
+.home-reply img { max-width: 100%; max-height: 200px; border-radius: 10px; margin-top: 8px; }
 
-.home-tools { display: flex; justify-content: center; gap: 8px; flex-wrap: wrap; }
+.home-tools { display: flex; justify-content: center; gap: 6px; flex-wrap: wrap; }
 .chip { border: 1px solid #263241; background: var(--card); color: var(--text); border-radius: 999px; padding: 6px 12px;
   font-size: 11px; letter-spacing: .5px; cursor: pointer; }
 .chip.on { border-color: var(--green); color: var(--green); }
 .chip:active { transform: scale(.97); }
 
-.cards { display: grid; grid-template-columns: 1fr; gap: 10px; }
-@media (min-width: 640px) { .cards { grid-template-columns: repeat(3, 1fr); } }
+.sheet { position: fixed; inset: 0; z-index: 45; background: rgba(4, 7, 11, .78); display: flex; align-items: flex-end; justify-content: center; }
+.sheet[hidden] { display: none; }
+.sheet-body { position: relative; width: min(100%, 560px); max-height: 78vh; overflow-y: auto; padding: 18px 14px 22px; background: var(--surface);
+  border: 1px solid var(--cyan2); border-bottom: 0; border-radius: 18px 18px 0 0; display: flex; flex-direction: column; gap: 10px; }
+.sheet-close { position: absolute; right: 10px; top: 8px; background: none; border: 0; color: var(--dim); font-size: 18px; cursor: pointer; padding: 6px 10px; z-index: 2; }
+.sheet .card[hidden] { display: none; }
 .card { background: var(--card); border: 1px solid #202b38; border-radius: 14px; padding: 12px 14px; min-width: 0; }
 .card h3 { font-size: 10px; letter-spacing: 3px; color: var(--cyan); font-weight: 500; margin-bottom: 8px;
   display: flex; justify-content: space-between; align-items: center; }

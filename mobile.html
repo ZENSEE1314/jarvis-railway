@@ -195,17 +195,25 @@ input[type=file]{display:none}
 <div class="view active" id="homeView">
   <div class="home">
     <div class="home-top"><div id="homeGreeting">J.A.R.V.I.S.</div><div id="homeClock"></div></div>
+    <div class="widgets" id="widgets">
+      <button class="tile" id="tileWeather" data-card="cardWeather"><span class="tl">WEATHER</span><b class="tv">--</b><span class="ts">Loading...</span></button>
+      <button class="tile" id="tileSchedule" data-card="cardSchedule"><span class="tl">TODAY</span><b class="tv">--</b><span class="ts">Loading...</span></button>
+      <button class="tile" id="tileTasks" data-card="cardTasks"><span class="tl">TASKS</span><b class="tv">--</b><span class="ts">Loading...</span></button>
+    </div>
     <div class="orb-stage" role="button" aria-label="Jarvis. Tap to wake, hold to talk.">
       <canvas id="orbCanvas"></canvas>
       <div id="orbHint" class="pulse">Tap to wake Jarvis</div>
     </div>
-    <div class="home-reply" id="homeReply" aria-live="polite"></div>
     <div class="home-tools">
       <button class="chip" id="speakChip">🔊 Voice on</button>
       <button class="chip" id="notifyChip">🔕 Enable notifications</button>
       <button class="chip" id="installChip" hidden>⬇️ Install app</button>
     </div>
-    <div class="cards">
+    <div class="home-reply" id="homeReply" aria-live="polite"></div>
+  </div>
+  <div class="sheet" id="sheet" hidden>
+    <div class="sheet-body">
+      <button class="sheet-close" id="sheetClose" aria-label="Close">&#x2715;</button>
       <div class="card" id="cardWeather"><h3>WEATHER</h3><div class="muted">Loading...</div></div>
       <div class="card" id="cardSchedule"><h3>TODAY</h3><div class="muted">Loading...</div></div>
       <div class="card" id="cardTasks"><h3>TASKS</h3><div class="muted">Loading...</div></div>
