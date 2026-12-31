@@ -40,3 +40,4 @@ Methods copied from Muse custom skills for JARVIS. Free path first; no hooks, in
 - steal_video_style
 - virality_predictor
 - visualize
+- watch_video
