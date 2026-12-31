@@ -97,6 +97,9 @@ def open_target(target: str) -> str:
         webbrowser.open(target)
         return f"Opened URL: {target}"
     path = resolve_path(target)
+    if target.strip().lower() in {"desktop", "downloads", "documents",
+                                  "pictures", "music", "videos", "home"}:
+        path.mkdir(parents=True, exist_ok=True)  # Videos may not exist yet
     if path.exists():
         if hasattr(os, "startfile"):
             os.startfile(str(path))  # type: ignore[attr-defined]
