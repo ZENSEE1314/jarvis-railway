@@ -32,6 +32,11 @@ from typing import Any, Callable
 
 import model_rotation
 from pc_tools import make_tools
+try:
+    from skills_loader import skill_context
+except Exception:  # skills are optional
+    def skill_context(request, **kw):
+        return ""
 
 
 def _env_int(name: str, default: int, low: int, high: int) -> int:
@@ -320,7 +325,7 @@ def run_agent(
     tools = make_tools(work_dir, approve=approve)
     call = call_model or _call_model
     messages: list[dict] = [{"role": "system",
-                             "content": SYSTEM + f"\nWork folder: {work_dir}"}]
+                             "content": SYSTEM + f"\nWork folder: {work_dir}" + skill_context(user_text)}]
     for item in (history or [])[-20:]:
         if isinstance(item, dict) and item.get("role") in ("user", "assistant", "system") \
                 and isinstance(item.get("content"), str) and item["content"].strip():
