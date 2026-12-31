@@ -19,6 +19,7 @@ FIELDS = {
     "imap_password": ("JARVIS_IMAP_PASSWORD", True),
     "ics_url": ("JARVIS_ICS_URL", True),
     "timezone": ("JARVIS_TIMEZONE", False),
+    "voice": ("JARVIS_VOICE", False),  # on/off: spoken replies + startup briefing
     "proactive": ("JARVIS_PROACTIVE", False),
     "vault_remote": ("JARVIS_VAULT_REMOTE", False),
     "vault_token": ("JARVIS_VAULT_TOKEN", True),
