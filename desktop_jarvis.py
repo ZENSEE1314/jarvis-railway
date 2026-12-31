@@ -27,10 +27,10 @@ import desktop_control
 from instant_commands import parse_mouse, parse_open_target
 from mark_tools import handle_mark_tool, open_target
 import connectors as connector_status
+import weather as weather_service
+import startup_briefing
 import oauth_login
 import integrations
-import startup_briefing
-import weather as weather_service
 from settings_store import Settings
 from next_step import IMAGE_EXTS, VIDEO_EXTS, is_action, is_followup, queued_reply, upload_options
 
@@ -818,6 +818,13 @@ class DesktopHandler(BaseHTTPRequestHandler):
                                            parsed.path.rsplit("/", 1)[-1])
                 response(self, 200 if task else 404, task or {"error": "No such task"})
                 return
+            if parsed.path == "/api/bridge/pairing":
+                try:
+                    import bridge_worker as _bw
+                    response(self, 200, _bw.pairing_state())
+                except Exception as exc:
+                    response(self, 200, {"status": "error", "error": str(exc)[:160]})
+                return
             if parsed.path == "/api/connectors":
                 # Instant: cached status only. Real checks run behind it.
                 connector_status.refresh_async(self.state.settings)
@@ -844,9 +851,6 @@ class DesktopHandler(BaseHTTPRequestHandler):
                 response(self, 200, "<h2>" + result.get("detail", "Done") +
                          "</h2><p>Close this tab, go back to Jarvis Connectors.</p>",
                          "text/html; charset=utf-8"); return
-            if parsed.path == "/api/briefing":
-                response(self, 200, self.state.briefing())
-                return
             if parsed.path == "/api/email":
                 st = self.state.settings
                 if not (st.get("gmail_refresh_token") or
@@ -865,6 +869,14 @@ class DesktopHandler(BaseHTTPRequestHandler):
                 except Exception as exc:
                     response(self, 200, {"configured": True, "emails": [],
                                          "error": f"{type(exc).__name__}: {str(exc)[:160]}"})
+                return
+            if parsed.path == "/api/briefing":
+                response(self, 200, self.state.briefing())
+                return
+            if parsed.path == "/api/update/status":
+                import auto_update
+                response(self, 200, auto_update.check(
+                    Path(__file__).resolve().parent))
                 return
             if parsed.path == "/api/system":
                 response(self, 200, system_stats())
@@ -1018,6 +1030,17 @@ class DesktopHandler(BaseHTTPRequestHandler):
                       else oauth_login.gmail_start(
                           self.state.settings, f"http://127.0.0.1:{port}/oauth/gmail/callback"))
             response(self, 200, result); return
+        if parsed.path == "/api/update/apply":
+            # Download only changed files from GitHub main, then Zen
+            # restarts JARVIS (close + JARVIS.bat) to run the new code.
+            import auto_update
+            try:
+                result = auto_update.apply(Path(__file__).resolve().parent)
+                result["restart_required"] = not result["already_latest"]
+                response(self, 200, result)
+            except Exception as exc:
+                response(self, 200, {"ok": False, "error": str(exc)[:200]})
+            return
         if parsed.path == "/api/settings":
             response(self, 200, {"saved": self.state.settings.update(payload)})
             return
@@ -1109,6 +1132,16 @@ def main() -> int:
         print("  python desktop_jarvis.py --port 8766")
         return 1
     DesktopHandler.state.start_task_worker()
+    def _update_watch() -> None:
+        import time as _time
+        import auto_update as _au
+        while True:
+            _time.sleep(_au.CHECK_EVERY_SECONDS)
+            st = _au.check(Path(__file__).resolve().parent)
+            if st.get("update_available"):
+                print(f"JARVIS update available: {st['latest'][:7]} "
+                      "(banner in window, or restart JARVIS).", flush=True)
+    threading.Thread(target=_update_watch, daemon=True).start()
     DesktopHandler.state.attach_whatsapp(args.port)
     connector_status.refresh_async(DesktopHandler.state.settings, force=True)  # warm cache off UI path
     # Muse bridge: poll Railway for Muse tasks, run them here on the PC.
@@ -1120,10 +1153,18 @@ def main() -> int:
                 "kind": task.get("kind", "agent"),
                 "prompt": task.get("description", ""),
                 "payload": task.get("payload") or {}})
-        if _bw.start_bridge_thread(_bridge_execute, _st.actions.work_dir):
+        def _on_paired(token, server):
+            _st.api.token = token
+            _st.api.server_url = server
+        _bw.start_bridge_thread(
+            _bridge_execute, _st.actions.work_dir,
+            env_path=ENV_FILE or Path(__file__).resolve().parent / ".env",
+            on_paired=_on_paired)
+        if _bw.bridge_token():
             print("Muse bridge ON: polling Railway for Muse tasks.")
         else:
-            print("Muse bridge OFF: set JARVIS_WORKER_TOKEN in .env to enable.")
+            print("Muse bridge pairing: scan the QR code in the JARVIS "
+                  "window (or approve the code shown there) to connect.")
     except Exception as _exc:
         print(f"Muse bridge not started: {_exc}")
     if os.getenv("JARVIS_PC_POLL", "1") != "0":

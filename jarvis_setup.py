@@ -4,8 +4,10 @@ One entry point, called by the single JARVIS.bat:
 - Opened from the downloaded ZIP: installs/updates %USERPROFILE%\\jarvis
   (C:\\Users\\Zen See\\jarvis), preserving .env, memory and tasks, deleting
   every old .bat/.ps1 launcher, then launches JARVIS from the install folder.
-- Opened from the install folder: downloads the latest main ZIP, overlays it
-  (same preserve/clean rules), then launches. Offline: launches what's here.
+- Opened from the install folder: auto-updates from GitHub main
+  (ZENSEE1314/jarvis-railway) downloading ONLY changed files
+  (auto_update.py), then launches. No manual ZIP redownload, ever.
+  Offline: launches what's here.
 
 Stdlib only. Zen, 2026-12-31: "just use 1 bat to download it n run,
 the rest py file all in 1 folder make it clean".
@@ -236,14 +238,24 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Installed {copied} files, removed {len(removed)} old launchers.")
         print("Preserved: .env, memory, tasks, uploads.")
         make_shortcut(install)
+        try:
+            import auto_update
+            auto_update.apply(install)  # sync manifest; only diffs download
+        except Exception:
+            pass  # next JARVIS.bat launch will sync
     elif not args.no_update:
         try:
-            latest = download_latest()
-            copied = overlay(latest, install)
+            import auto_update
+            result = auto_update.apply(install)
             removed = clean(install)
-            print(f"Updated {copied} files, removed {len(removed)} old launchers.")
+            if result["already_latest"]:
+                print(f"JARVIS already latest ({result['commit'][:7]}).")
+            else:
+                print(f"Auto-updated from GitHub: {result['downloaded']} "
+                      f"changed files, {result['deleted']} removed, "
+                      f"now {result['commit'][:7]}.")
         except Exception as exc:  # offline etc: still open what's here
-            print(f"Update failed ({exc}) - opening the version already here.")
+            print(f"Auto-update skipped ({exc}) - opening version here.")
             clean(install)
     else:
         clean(install)

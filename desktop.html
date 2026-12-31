@@ -104,6 +104,7 @@ button:hover{border-color:var(--pri);color:var(--pri)}
   </main>
 
   <aside class="right">
+    <div id="updatebar" class="panel" style="display:none;border-color:#f5c542"><h2>▸ UPDATE AVAILABLE</h2><div id="updatetext" class="log"></div><button onclick="applyUpdate()">Update now</button></div>
     <div class="panel"><h2>▸ ACTIVITY LOG</h2><div id="activity" class="log"></div></div>
     <div class="panel"><h2>▸ JOB QUEUE</h2><div id="jobqueue"><div class="empty">No jobs queued.</div></div></div>
     <div class="panel"><h2>▸ FILE UPLOAD</h2>
@@ -174,6 +175,14 @@ async function sendText(text){
 function send(){const t=input.value.trim();input.value='';sendText(t||(attachment?'Identify everything in this photo.':''));}
 input.addEventListener('keydown',e=>{if(e.key==='Enter')send();});
 
+async function checkUpdate(){try{const d=await(await fetch('/api/update/status')).json();
+  if(d.update_available){$('updatebar').style.display='block';
+    $('updatetext').textContent='New JARVIS '+String(d.latest).slice(0,7)+' on GitHub. Only changed files download.';}}catch(e){}}
+async function applyUpdate(){$('updatetext').textContent='Updating, only changed files...';
+  try{const d=await(await fetch('/api/update/apply',{method:'POST'})).json();
+    $('updatetext').textContent=d.ok?('Updated '+d.downloaded+' files. Close JARVIS and open JARVIS.bat again to restart.'):('Update failed: '+(d.error||'unknown'));
+  }catch(e){$('updatetext').textContent='Update failed: '+e;}}
+checkUpdate();setInterval(checkUpdate,1800000);
 let healthBusy=false,systemBusy=false,dashBusy=false;
 async function loadHealth(){if(healthBusy)return;healthBusy=true;
  try{const d=await fetchJson('/api/health',null,4000);
@@ -337,9 +346,7 @@ async function saveSettings(btn){if(btn.disabled)return;btn.disabled=true;btn.te
   btn.disabled=false;btn.textContent='Save settings';}
 document.addEventListener('keydown',e=>{if(e.key==='Escape')closePanel();});
 
-function speak(text){if(!voiceOn)return;try{fetch('/api/speak',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:String(text).slice(0,700)})});}catch(e){}}
-function setVoice(on){voiceOn=!!on;try{localStorage.setItem('jarvisVoice',voiceOn?'on':'off');}catch(e){}
-  try{fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({voice:voiceOn?'on':'off'})});}catch(e){}}
+function speak(text){if(!voiceOn)return;try{fetch('/api/speak',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:String(text).slice(0,600)})});}catch(e){}}
 function toggleFloat(){if(window.pywebview&&window.pywebview.api){window.pywebview.api.toggle_float();}else{alert('Float works in the JARVIS PC app window.');}}
 function toggleMic(){micOn=!micOn;
   $('micbtn').textContent=micOn?'🎙 MICROPHONE ACTIVE':'🎙 MICROPHONE OFF';
@@ -389,6 +396,7 @@ function handleFile(f){if(!f)return;$('filestate').textContent='Uploading: '+f.n
     ctx.shadowBlur=24;ctx.fillStyle='#ffb84d';ctx.beginPath();ctx.arc(cx,cy,7*devicePixelRatio,0,7);ctx.fill();ctx.shadowBlur=0;
     requestAnimationFrame(frame);})();})();
 
+addLog('jarvis','MARK XXXIX online, sir. Try: open video folder · move mouse to 500 400 · list skills');
 /* Startup briefing: Jarvis talks on open. Async with a hard timeout, so
    the window is usable instantly even if weather/email/Railway are down.
    Text goes to the Activity Log; voice follows the voice on/off setting. */
@@ -416,6 +424,41 @@ startupBriefing();
 loadHealth();loadDashboard();loadSystem();
 setInterval(loadDashboard,2000);setInterval(loadHealth,20000);setInterval(loadSystem,5000);
 startMic();
+
+/* Muse bridge pairing: QR + code overlay while this PC is unpaired.
+   QR encodes only the server /pair URL with the short code, never a token. */
+(function bridgePairing(){
+  const box=document.createElement('div');
+  box.id='bridgePairing';
+  box.style.cssText='position:fixed;inset:0;z-index:9999;display:none;place-items:center;'
+    +'background:rgba(4,8,18,.88);font-family:system-ui,sans-serif';
+  box.innerHTML='<div style="background:#0d1526;border:1px solid #1e3a5f;border-radius:18px;'
+    +'padding:26px;width:min(92vw,400px);text-align:center;color:#e8f2ff">'
+    +'<h2 style="margin:0 0 6px;font-size:21px">Connect Muse to this PC</h2>'
+    +'<p style="color:#9db8d8;line-height:1.5;margin:0 0 14px">Scan with your phone, '
+    +'check the code matches, approve with your admin token. No token to type here.</p>'
+    +'<img id="bpQr" alt="Pairing QR code" style="width:230px;height:230px;background:#fff;'
+    +'border-radius:12px;padding:8px;box-sizing:border-box">'
+    +'<div id="bpCode" style="font-size:30px;font-weight:800;letter-spacing:4px;margin:14px 0 4px"></div>'
+    +'<div id="bpUrl" style="color:#9db8d8;font-size:13px;word-break:break-all"></div>'
+    +'<div id="bpMsg" style="color:#ffb84d;margin-top:10px;min-height:20px"></div></div>';
+  document.body.appendChild(box);
+  async function check(){
+    try{
+      const st=await (await fetch('/api/bridge/pairing')).json();
+      if(st.status==='paired'){box.style.display='none';return;}
+      box.style.display='grid';
+      const qr=document.getElementById('bpQr');
+      if(st.qr){qr.src=st.qr;qr.style.display='inline-block';}else{qr.style.display='none';}
+      document.getElementById('bpCode').textContent=st.user_code||'....-....';
+      document.getElementById('bpUrl').textContent=st.verification_url||st.server_url||'';
+      document.getElementById('bpMsg').textContent=
+        st.status==='error' ? ('Pairing server unreachable: '+(st.error||''))
+        : 'Waiting for approval... code refreshes every 10 minutes.';
+    }catch(e){/* local server hiccup: retry next tick */}
+  }
+  check(); setInterval(check,3000);
+})();
 </script>
 </body>
 </html>
