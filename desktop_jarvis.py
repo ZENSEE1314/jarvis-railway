@@ -836,6 +836,11 @@ class DesktopHandler(BaseHTTPRequestHandler):
                     response(self, 200, {"configured": True, "emails": [],
                                          "error": f"{type(exc).__name__}: {str(exc)[:160]}"})
                 return
+            if parsed.path == "/api/update/status":
+                import auto_update
+                response(self, 200, auto_update.check(
+                    Path(__file__).resolve().parent))
+                return
             if parsed.path == "/api/system":
                 response(self, 200, system_stats())
                 return
@@ -988,6 +993,17 @@ class DesktopHandler(BaseHTTPRequestHandler):
                       else oauth_login.gmail_start(
                           self.state.settings, f"http://127.0.0.1:{port}/oauth/gmail/callback"))
             response(self, 200, result); return
+        if parsed.path == "/api/update/apply":
+            # Download only changed files from GitHub main, then Zen
+            # restarts JARVIS (close + JARVIS.bat) to run the new code.
+            import auto_update
+            try:
+                result = auto_update.apply(Path(__file__).resolve().parent)
+                result["restart_required"] = not result["already_latest"]
+                response(self, 200, result)
+            except Exception as exc:
+                response(self, 200, {"ok": False, "error": str(exc)[:200]})
+            return
         if parsed.path == "/api/settings":
             response(self, 200, {"saved": self.state.settings.update(payload)})
             return
@@ -1074,6 +1090,16 @@ def main() -> int:
         print("  python desktop_jarvis.py --port 8766")
         return 1
     DesktopHandler.state.start_task_worker()
+    def _update_watch() -> None:
+        import time as _time
+        import auto_update as _au
+        while True:
+            _time.sleep(_au.CHECK_EVERY_SECONDS)
+            st = _au.check(Path(__file__).resolve().parent)
+            if st.get("update_available"):
+                print(f"JARVIS update available: {st['latest'][:7]} "
+                      "(banner in window, or restart JARVIS).", flush=True)
+    threading.Thread(target=_update_watch, daemon=True).start()
     DesktopHandler.state.attach_whatsapp(args.port)
     # Muse bridge: poll Railway for Muse tasks, run them here on the PC.
     try:

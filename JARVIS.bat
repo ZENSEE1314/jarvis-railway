@@ -1,8 +1,9 @@
 @echo off
 setlocal
 title J.A.R.V.I.S
-rem The ONLY launcher. No .ps1 needed: this finds Python, then
-rem jarvis_setup.py downloads/updates, cleans old launchers, and runs JARVIS.
+rem The ONLY launcher. This finds Python, then jarvis_setup.py
+rem auto-updates from GitHub main (only changed files) and runs JARVIS.
+rem No manual redownload: just double-click this bat / the shortcut.
 rem Run from a temp copy so an update can safely replace JARVIS.bat itself.
 if not defined JARVIS_BAT_TMP (
   set "JARVIS_BAT_TMP=1"

@@ -12,7 +12,6 @@ Tokens (Railway env, never in code/chat/GitHub):
                        token, stored server-side as a hash in JARVIS_DATA_DIR.
   JARVIS_ADMIN_TOKEN   Approves pairing on the /pair page.
 """
-from __future__ import annotations
 
 import base64
 import binascii
