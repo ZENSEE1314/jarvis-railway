@@ -24,6 +24,7 @@ import task_queue
 from jarvis_env import load_env
 from self_upgrade import install_face_swap, self_upgrade
 import desktop_control
+from instant_commands import parse_mouse, parse_open_target
 from mark_tools import handle_mark_tool, open_target
 
 ENV_FILE = load_env()  # .env next to this file / cwd; real env vars win
@@ -233,6 +234,45 @@ def parse_due_datetime(text: str) -> datetime:
     return due
 
 
+def system_stats() -> dict[str, Any]:
+    """Stdlib CPU/MEM/DISK for the MARK XXXIX left panel. GPU: N/A."""
+    import shutil as _shutil
+    mem = None
+    try:
+        if os.name == "nt":
+            import ctypes
+            class _MS(ctypes.Structure):
+                _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
+                            ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
+                            ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
+                            ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
+                            ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+            ms = _MS(); ms.dwLength = ctypes.sizeof(_MS)
+            ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(ms))
+            mem = int(ms.dwMemoryLoad)
+        else:
+            info = {}
+            for line in Path("/proc/meminfo").read_text().splitlines():
+                k, _, v = line.partition(":")
+                info[k] = int(v.split()[0]) if v.split() else 0
+            if info.get("MemTotal"):
+                mem = int(100 * (1 - info.get("MemAvailable", 0) / info["MemTotal"]))
+    except Exception:
+        mem = None
+    try:
+        usage = _shutil.disk_usage(str(Path.home()))
+        disk = int(100 * usage.used / usage.total) if usage.total else None
+    except Exception:
+        disk = None
+    try:
+        load = os.getloadavg()[0]
+        cpu = min(100, int(100 * load / max(1, os.cpu_count() or 1)))
+    except Exception:
+        cpu = None
+    return {"cpu": cpu, "mem": mem, "disk": disk, "gpu": None,
+            "net": "local", "procs": None}
+
+
 class DesktopState:
     def __init__(self, server_url: str, token: str, work_dir: Path, speak: bool):
         self.worker_id = os.getenv("JARVIS_WORKER_ID", "pc-jarvis-desktop")
@@ -279,47 +319,34 @@ class DesktopState:
         # used to wait on the free-model chain (minutes, or no reply at
         # all when every model timed out) and the job queue stayed empty
         # because chat never enqueues. Complex asks still go to the agent.
-        simple = re.match(r"^(?:jarvis[,\s]+)?(?:please\s+)?(open|launch|start)\s+(.+)$", lowered)
-        if simple:
-            target = simple.group(2).strip(" .!")
-            target = re.sub(r"^(the|my)\s+", "", target)
-            target = re.sub(r"\s+folder$", "", target)
-            if target in {"video", "videos"}:
-                target = "videos"
-            if " and " not in target and len(target.split()) <= 4:
-                return open_target(target), True
-        move = re.match(r"^(?:move (?:the )?mouse(?: to)?|mouse move(?: to)?)\s+(\d+)\s*[, ]\s*(\d+)$", lowered)
-        if move:
-            return desktop_control.mouse_move(int(move.group(1)), int(move.group(2))), True
-        click = re.match(r"^(double[- ]?click|right[- ]?click|click)(?:\s+(\d+)\s*[, ]\s*(\d+))?$", lowered)
-        if click:
-            return desktop_control.mouse_click(
-                int(click.group(2)) if click.group(2) else None,
-                int(click.group(3)) if click.group(3) else None,
-                "right" if "right" in click.group(1) else "left",
-                "double" in click.group(1)), True
-        scroll = re.match(r"^scroll\s+(up|down)(?:\s+(\d+))?$", lowered)
-        if scroll:
-            n = int(scroll.group(2) or 5)
-            return desktop_control.mouse_scroll(n if scroll.group(1) == "up" else -n), True
-        if lowered in {"next tab", "switch tab"}:
-            return desktop_control.press_key("ctrl+tab"), True
-        if lowered in {"zoom in", "zoom out"}:
-            return desktop_control.press_key("ctrl+" + ("=" if lowered == "zoom in" else "-")), True
+        target = parse_open_target(text)
+        if target:
+            if target == "work folder":
+                return self.actions.run_command("work folder"), True
+            if target == "jarvis folder":
+                return open_target(str(Path(__file__).resolve().parent)), True
+            return open_target(target), True
+        action = parse_mouse(text)
+        if action:
+            kind = action[0]
+            if kind == "move":
+                return desktop_control.mouse_move(action[1], action[2]), True
+            if kind == "click":
+                return desktop_control.mouse_click(action[1], action[2], action[3], action[4]), True
+            if kind == "scroll":
+                return desktop_control.mouse_scroll(action[1]), True
+            if kind == "key":
+                return desktop_control.press_key(action[1]), True
+            if kind == "type":
+                return desktop_control.type_text(action[1]), True
+            if kind == "screenshot":
+                return desktop_control.screenshot(self.actions.work_dir), True
         if lowered in {"list skills", "show skills", "skills"}:
             try:
                 from skills_loader import list_skills
                 return "Bundled skills: " + ", ".join(list_skills()), True
             except Exception:
                 return "No bundled skills found.", True
-        if lowered in {"screenshot", "take screenshot", "take a screenshot"}:
-            return desktop_control.screenshot(self.actions.work_dir), True
-        typed = re.match(r"^type\s+(.+)$", text.strip(), flags=re.I)
-        if typed:
-            return desktop_control.type_text(typed.group(1)), True
-        pressed = re.match(r"^press\s+([a-z0-9+ ]+)$", lowered)
-        if pressed:
-            return desktop_control.press_key(pressed.group(1).strip().replace(" ", "+")), True
 
         if not agent_available and any(phrase in lowered for phrase in ["find skill", "install skill", "add skill", "get skill", "find tool", "install tool", "add tool"]):
             skill = self.brain.add_missing_skill(text, "User asked JARVIS to find or add a capability.")
@@ -396,7 +423,14 @@ class DesktopState:
             remote = {"agents": [], "tasks": [], "memory": [], "logs": [], "connectors": [], "counts": {}}
         reminders = self.brain.reminders()
         missing_skills = self.brain.missing_skills()
-        tasks = list(remote.get("tasks", [])) + reminders + [
+        local_tasks = [{
+            "id": t.get("id"), "title": str(t.get("prompt", ""))[:90] or t.get("kind", "Task"),
+            "description": str(t.get("result") or t.get("error") or ""),
+            "agent_id": t.get("kind", "local"), "status": t.get("status", ""),
+            "created_at": t.get("created_at", ""), "updated_at": t.get("updated_at", t.get("created_at", "")),
+            "due_at": t.get("created_at", ""), "source": "pc-queue",
+        } for t in task_queue.list_tasks(self.actions.work_dir, limit=200)]
+        tasks = list(remote.get("tasks", [])) + local_tasks + reminders + [
             {
                 "id": item["id"],
                 "title": f"Install skill: {item['request'][:70]}",
@@ -540,6 +574,9 @@ class DesktopHandler(BaseHTTPRequestHandler):
                 task = task_queue.get_task(self.state.actions.work_dir,
                                            parsed.path.rsplit("/", 1)[-1])
                 response(self, 200 if task else 404, task or {"error": "No such task"})
+                return
+            if parsed.path == "/api/system":
+                response(self, 200, system_stats())
                 return
             if parsed.path == "/api/health":
                 remote = self.state.api.request("GET", "/health")

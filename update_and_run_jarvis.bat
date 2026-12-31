@@ -1,13 +1,17 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-echo Updating JARVIS...
-git pull --ff-only
-if errorlevel 1 (
-  echo.
-  echo Update failed. Screenshot this window and send it to Pika.
-  pause
-  exit /b 1
+echo JARVIS folder: %CD%
+if exist ".git" (
+  echo Updating JARVIS from GitHub...
+  git pull --ff-only
+  if errorlevel 1 (
+    echo.
+    echo Update failed - starting the version already here.
+    echo Screenshot this window and send it to Pika if it keeps failing.
+  )
+) else (
+  echo ZIP install - no auto-update. Run INSTALL_JARVIS.bat to update.
 )
 echo.
 echo Checking JARVIS setup...
