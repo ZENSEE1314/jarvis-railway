@@ -28,6 +28,7 @@ import desktop_control
 from instant_commands import parse_mouse, parse_open_target
 from mark_tools import handle_mark_tool, open_target
 import connectors as connector_status
+import oauth_login
 import integrations
 from settings_store import Settings
 from next_step import IMAGE_EXTS, VIDEO_EXTS, is_action, is_followup, queued_reply, upload_options
@@ -800,15 +801,30 @@ class DesktopHandler(BaseHTTPRequestHandler):
                          {"state": "unavailable", "detail": "WhatsApp QR not started.",
                           "qr": "", "number": "", "unavailable": "not started"})
                 return
+            if parsed.path in ("/api/oauth/github/status", "/api/oauth/gmail/status"):
+                response(self, 200, oauth_login.status(parsed.path.split("/")[3])); return
+            if parsed.path == "/oauth/gmail/callback":
+                qs = urllib.parse.parse_qs(parsed.query)
+                port = self.server.server_address[1]
+                result = oauth_login.gmail_callback(
+                    self.state.settings, (qs.get("code") or [""])[0],
+                    f"http://127.0.0.1:{port}/oauth/gmail/callback")
+                response(self, 200, "<h2>" + result.get("detail", "Done") +
+                         "</h2><p>Close this tab, go back to Jarvis Connectors.</p>",
+                         "text/html; charset=utf-8"); return
             if parsed.path == "/api/email":
                 st = self.state.settings
-                if not (st.get("imap_host") and st.get("imap_user") and st.get("imap_password")):
+                if not (st.get("gmail_refresh_token") or
+                        (st.get("imap_host") and st.get("imap_user") and st.get("imap_password"))):
                     response(self, 200, {"configured": False, "emails": []})
                     return
                 try:
-                    items = integrations.fetch_unread(
+                    items = (integrations.fetch_unread_oauth(
+                        st.get("imap_user"), oauth_login.gmail_access_token(st))
+                        if st.get("gmail_refresh_token") else
+                        integrations.fetch_unread(
                         st.get("imap_host"), int(st.get("imap_port", "993") or 993),
-                        st.get("imap_user"), st.get("imap_password"))
+                        st.get("imap_user"), st.get("imap_password")))
                     response(self, 200, {"configured": True, "emails": items})
                 except Exception as exc:
                     response(self, 200, {"configured": True, "emails": [],
@@ -959,6 +975,13 @@ class DesktopHandler(BaseHTTPRequestHandler):
             response(self, 200, {"response": ai_text, "local": False, "mode": "online", "dashboard": data.get("dashboard")})
             return
 
+        if parsed.path in ("/api/oauth/github/start", "/api/oauth/gmail/start"):
+            svc = parsed.path.split("/")[3]
+            port = self.server.server_address[1]
+            result = (oauth_login.github_start(self.state.settings) if svc == "github"
+                      else oauth_login.gmail_start(
+                          self.state.settings, f"http://127.0.0.1:{port}/oauth/gmail/callback"))
+            response(self, 200, result); return
         if parsed.path == "/api/settings":
             response(self, 200, {"saved": self.state.settings.update(payload)})
             return

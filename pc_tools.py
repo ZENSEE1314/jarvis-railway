@@ -187,6 +187,34 @@ def make_tools(work_dir: Path, approve: Callable[[str], bool] | None = None) -> 
         return run_face_swap(str(args.get("source", "")), str(args.get("target", "")),
                              str(args.get("output", "")), work_dir)
 
+    def _settings():
+        from settings_store import Settings
+        return Settings(work_dir / "settings.json")
+
+    def connector_status_tool(args: dict) -> str:
+        import connectors as _c
+        return "\n".join(f"{c['name']}: {c['status']} - {c['detail']}"
+                         for c in _c.status_list(_settings()))
+
+    def email_unread(args: dict) -> str:
+        import integrations, oauth_login
+        st = _settings()
+        if st.get("gmail_refresh_token"):
+            items = integrations.fetch_unread_oauth(st.get("imap_user"), oauth_login.gmail_access_token(st))
+        elif st.get("imap_password"):
+            items = integrations.fetch_unread(st.get("imap_host"), int(st.get("imap_port","993") or 993),
+                                              st.get("imap_user"), st.get("imap_password"))
+        else:
+            return "Gmail not linked yet. Tell Zen: Connectors > Link Gmail."
+        return integrations.format_emails(items)
+
+    def github_summary(args: dict) -> str:
+        import github_tools
+        st = _settings()
+        if not st.get("github_token"):
+            return "GitHub not linked yet. Tell Zen: Connectors > Link GitHub."
+        return github_tools.summary(st.get("github_token"))
+
     def queue_task(args: dict) -> str:
         import task_queue
         task = task_queue.enqueue(work_dir, str(args.get("prompt", "")),
@@ -234,6 +262,15 @@ def make_tools(work_dir: Path, approve: Callable[[str], bool] | None = None) -> 
         "system_status": {"description": "PC status: CPU, memory, disk, GPU, face-swap installed or not.",
                           "parameters": {"type": "object", "properties": {}},
                           "run": system_status},
+        "connector_status": {"description": "Status of linked accounts: Gmail, GitHub, MCP, WhatsApp. Check before email/GitHub tasks.",
+                       "parameters": {"type": "object", "properties": {}},
+                       "run": connector_status_tool},
+        "email_unread": {"description": "Read unread Gmail/email (read-only).",
+                       "parameters": {"type": "object", "properties": {}},
+                       "run": email_unread},
+        "github_summary": {"description": "GitHub account, repos, open PRs/issues (read-only).",
+                       "parameters": {"type": "object", "properties": {}},
+                       "run": github_summary},
         "queue_task": {"description": "Queue a long task (agent, face_swap, install_face_swap, self_upgrade) to run in the background.",
                        "parameters": {"type": "object", "properties": {
                            "prompt": {"type": "string"}, "kind": {"type": "string"}},
