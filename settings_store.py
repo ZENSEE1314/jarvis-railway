@@ -41,8 +41,24 @@ class Settings:
     def __init__(self, path: Path):
         self.path = Path(path)
         self.lock = threading.Lock()
+        self._cache: tuple[float, dict] | None = None
 
     def _load(self) -> dict:
+        # Cache by mtime: status_list() calls get() dozens of times per
+        # Connectors click; re-reading+parsing the file each time (disk
+        # near-full on Zen's PC) stalled the panel. External edits are
+        # still picked up via mtime.
+        try:
+            mtime = self.path.stat().st_mtime
+        except OSError:
+            mtime = -1.0
+        if self._cache and self._cache[0] == mtime:
+            return dict(self._cache[1])
+        data = self._load_uncached()
+        self._cache = (mtime, dict(data))
+        return data
+
+    def _load_uncached(self) -> dict:
         for candidate in (self.path, self.path.with_suffix(".json.bak")):
             try:
                 data = json.loads(candidate.read_text(encoding="utf-8"))
@@ -90,6 +106,7 @@ class Settings:
             f.flush()
             os.fsync(f.fileno())
         os.replace(tmp, self.path)
+        self._cache = None
 
     def get(self, key: str, default: str = "") -> str:
         value = self._load().get(key)
