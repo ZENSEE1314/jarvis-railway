@@ -669,7 +669,7 @@ class DesktopState:
             weather_fn=lambda: weather_service.get_weather(
                 lat=1.13, lon=104.05, place="Batam"),
             email_fn=email,
-            jobs_fn=self.dashboard)
+            jobs_fn=lambda: task_queue.list_tasks(self.actions.work_dir, limit=50))
         result["voice_on"] = st.get("voice", "on").lower() not in (
             "off", "0", "false", "no")
         return result
@@ -881,6 +881,8 @@ class DesktopHandler(BaseHTTPRequestHandler):
             if parsed.path == "/api/system":
                 response(self, 200, system_stats())
                 return
+            if parsed.path == "/api/heartbeat":
+                response(self, 200, {"ok": True}); return
             if parsed.path == "/api/health":
                 remote = self.state.api.request("GET", "/health", timeout=3)
                 if not isinstance(remote, dict):
@@ -1239,6 +1241,14 @@ def run_native_window(server, url: str) -> int:
             server.shutdown()
             return 1
     threading.Thread(target=server.serve_forever, daemon=True).start()
+    def _heartbeat():
+        import time as _t
+        f=Path(__file__).resolve().parent/".jarvis-heartbeat"
+        while True:
+            try: f.write_text(str(_t.time()))
+            except OSError: pass
+            _t.sleep(5)
+    threading.Thread(target=_heartbeat, daemon=True).start()
     api = _WindowApi()
     api.window = webview.create_window(
         "J.A.R.V.I.S - MARK XXXIX", url, js_api=api,
