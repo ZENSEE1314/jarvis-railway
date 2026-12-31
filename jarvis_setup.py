@@ -1,0 +1,207 @@
+"""JARVIS PC setup: download, clean, run. No .ps1 needed.
+
+One entry point, called by the single JARVIS.bat:
+- Opened from the downloaded ZIP: installs/updates %USERPROFILE%\\jarvis
+  (C:\\Users\\Zen See\\jarvis), preserving .env, memory and tasks, deleting
+  every old .bat/.ps1 launcher, then launches JARVIS from the install folder.
+- Opened from the install folder: downloads the latest main ZIP, overlays it
+  (same preserve/clean rules), then launches. Offline: launches what's here.
+
+Stdlib only. Zen, 2026-12-31: "just use 1 bat to download it n run,
+the rest py file all in 1 folder make it clean".
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import urllib.request
+import zipfile
+from datetime import datetime
+from pathlib import Path
+
+ZIP_URL = "https://codeload.github.com/ZENSEE1314/jarvis-railway/zip/refs/heads/main"
+SERVER_URL = "https://jarvis-railway-production-42ff.up.railway.app"
+
+# Never overwritten/deleted on update: keys, memory, tasks, uploads.
+PRESERVE_NAMES = {
+    ".env", "data", "uploads", "brain", "memory", "jarvis_tasks",
+    "tasks", "jarvis_memory.json", "settings.json",
+}
+PRESERVE_SUFFIXES = (".db", ".sqlite", ".sqlite3")
+# Old launchers removed from the install folder. Only JARVIS.bat stays.
+OLD_LAUNCHERS = {
+    "install_jarvis.bat", "update_and_run_jarvis.bat", "run_desktop_jarvis.bat",
+    "run_pc_jarvis.bat", "run_pc_worker.bat", "run_pc_awareness.bat",
+    "build_pc_jarvis_exe.bat", "jarvis-old.ps1", "desktop-old.html",
+}
+SKIP_DIRS = {".git", "__pycache__", ".venv", "venv", "node_modules"}
+
+
+def is_preserved(rel: Path) -> bool:
+    """True if a path relative to the install folder must survive updates."""
+    parts = [p.lower() for p in rel.parts]
+    if any(p in PRESERVE_NAMES for p in parts):
+        return True
+    return rel.suffix.lower() in PRESERVE_SUFFIXES
+
+
+def is_junk(rel: Path) -> bool:
+    """Old launchers / caches that never belong in the clean folder."""
+    if any(p in SKIP_DIRS for p in rel.parts):
+        return True
+    name = rel.name.lower()
+    return name in OLD_LAUNCHERS or name.endswith(".ps1")
+
+
+def overlay(src: Path, dst: Path) -> int:
+    """Copy src tree over dst, preserving Zen's data. Returns files copied."""
+    copied = 0
+    for path in sorted(src.rglob("*")):
+        rel = path.relative_to(src)
+        if is_junk(rel) or is_preserved(rel):
+            continue
+        target = dst / rel
+        if path.is_dir():
+            target.mkdir(parents=True, exist_ok=True)
+        elif path.is_file():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(path, target)
+            copied += 1
+    return copied
+
+
+def clean(dst: Path) -> list[str]:
+    """Delete old .bat/.ps1 launchers and caches from the install folder."""
+    removed: list[str] = []
+    if not dst.is_dir():
+        return removed
+    for path in sorted(dst.rglob("*"), reverse=True):
+        rel = path.relative_to(dst)
+        if is_preserved(rel):
+            continue
+        if path.is_dir() and path.name in SKIP_DIRS:
+            shutil.rmtree(path, ignore_errors=True)
+            removed.append(str(rel))
+        elif path.is_file() and is_junk(rel):
+            path.unlink()
+            removed.append(str(rel))
+    return removed
+
+
+def backup(dst: Path) -> Path | None:
+    if not dst.is_dir() or not any(dst.iterdir()):
+        return None
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    out = Path.home() / f"JARVIS-backup-{stamp}.zip"
+    try:
+        with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zf:
+            for path in dst.rglob("*"):
+                if path.is_file() and "__pycache__" not in path.parts:
+                    zf.write(path, path.relative_to(dst))
+        return out
+    except OSError as exc:
+        print(f"Backup skipped: {exc}")
+        return None
+
+
+def download_latest() -> Path:
+    """Download main ZIP to a temp folder; return the extracted root."""
+    tmp = Path(tempfile.mkdtemp(prefix="jarvis-latest-"))
+    zip_path = tmp / "jarvis-main.zip"
+    print("Downloading latest JARVIS...")
+    urllib.request.urlretrieve(ZIP_URL, zip_path)
+    with zipfile.ZipFile(zip_path) as zf:
+        zf.extractall(tmp)
+    roots = [p for p in tmp.iterdir() if p.is_dir()]
+    if len(roots) != 1:
+        raise RuntimeError(f"Unexpected ZIP layout in {tmp}")
+    return roots[0]
+
+
+def make_shortcut(install: Path) -> None:
+    """Desktop + Start Menu shortcut -> JARVIS.bat. Best effort, Windows only."""
+    if os.name != "nt":
+        return
+    bat = install / "JARVIS.bat"
+    script = (
+        "$s=New-Object -ComObject WScript.Shell;"
+        "foreach($d in @([Environment]::GetFolderPath('Desktop'),"
+        "[Environment]::GetFolderPath('Programs'))){"
+        "$l=$s.CreateShortcut((Join-Path $d 'JARVIS.lnk'));"
+        f"$l.TargetPath='{bat}';$l.WorkingDirectory='{install}';"
+        "$l.Description='J.A.R.V.I.S';$l.Save()}"
+    )
+    try:
+        subprocess.run(
+            ["powershell", "-NoProfile", "-Command", script],
+            check=True, capture_output=True, timeout=30,
+        )
+        print("Shortcut ready: Desktop JARVIS -> JARVIS.bat")
+    except (OSError, subprocess.SubprocessError) as exc:
+        print(f"Shortcut skipped ({exc}). Open JARVIS.bat in {install}.")
+
+
+def launch(install: Path) -> int:
+    env = dict(os.environ)
+    env.setdefault("JARVIS_SERVER_URL", SERVER_URL)
+    env.setdefault("JARVIS_WORK_DIR", str(Path.home() / "Documents" / "Jarvis Work"))
+    print("Starting JARVIS...")
+    return subprocess.call(
+        [sys.executable, str(install / "desktop_jarvis.py")],
+        cwd=str(install), env=env,
+    )
+
+
+def same_dir(a: Path, b: Path) -> bool:
+    return os.path.normcase(str(a.resolve())) == os.path.normcase(str(b.resolve()))
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Install/update + run JARVIS")
+    parser.add_argument("--install-dir", type=Path, default=Path.home() / "jarvis")
+    parser.add_argument("--no-launch", action="store_true")
+    parser.add_argument("--no-update", action="store_true",
+                        help="skip download, just clean + launch")
+    parser.add_argument("--skip-backup", action="store_true")
+    args = parser.parse_args(argv)
+
+    here = Path(__file__).resolve().parent
+    install: Path = args.install_dir
+    print(f"JARVIS folder: {install}")
+
+    if not same_dir(here, install):
+        # Opened from the ZIP: install from this copy, no download needed.
+        if not args.skip_backup:
+            saved = backup(install)
+            if saved:
+                print(f"Backup saved: {saved}")
+        install.mkdir(parents=True, exist_ok=True)
+        copied = overlay(here, install)
+        removed = clean(install)
+        print(f"Installed {copied} files, removed {len(removed)} old launchers.")
+        print("Preserved: .env, memory, tasks, uploads.")
+        make_shortcut(install)
+    elif not args.no_update:
+        try:
+            latest = download_latest()
+            copied = overlay(latest, install)
+            removed = clean(install)
+            print(f"Updated {copied} files, removed {len(removed)} old launchers.")
+        except Exception as exc:  # offline etc: still open what's here
+            print(f"Update failed ({exc}) - opening the version already here.")
+            clean(install)
+    else:
+        clean(install)
+
+    if args.no_launch:
+        print("Done. Double-click JARVIS.bat to open JARVIS.")
+        return 0
+    return launch(install)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

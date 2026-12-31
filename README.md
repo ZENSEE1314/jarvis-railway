@@ -127,14 +127,11 @@ Those missing-skill items also show in the desktop task list for the coder agent
 
 Run the desktop app:
 
-```powershell
-.\run_desktop_jarvis.ps1
-```
-
-Or double-click:
+Double-click **`JARVIS.bat`** (the only launcher; it downloads/updates,
+cleans old launchers, and runs JARVIS). Or:
 
 ```text
-run_desktop_jarvis.bat
+python desktop_jarvis.py
 ```
 
 ### PC agent (free models, acts on your PC)
@@ -152,8 +149,7 @@ Setup:
    reachable from the PC (`http://localhost:3001/v1` only if the gateway
    runs on this PC).
 3. Check everything: `python check_jarvis.py` (never prints key values).
-4. Start: double-click `update_and_run_jarvis.bat` (pulls latest, checks,
-   starts), or `run_desktop_jarvis.bat`.
+4. Start: double-click `JARVIS.bat` (downloads latest, cleans, starts).
 5. Test: ask "create hello.txt with hello zen, then read it back".
    The file lands in the Jarvis Work folder.
 
@@ -186,16 +182,11 @@ reachable, key rejected, rate limited) instead of a generic reply.
 
 
 
-Build a Windows `.exe`:
-
-```powershell
-.\build_pc_jarvis_exe.ps1
-```
-
-Or double-click:
+Build a Windows `.exe` (optional):
 
 ```text
-build_pc_jarvis_exe.bat
+pip install pyinstaller
+python -m PyInstaller --noconfirm --clean --name Desktop-JARVIS --console --add-data "desktop.html;." desktop_jarvis.py
 ```
 
 The executable will be created at:
@@ -245,14 +236,8 @@ mode.
 
 Run interactive console PC JARVIS:
 
-```powershell
-.\run_pc_jarvis.ps1
-```
-
-Or double-click:
-
 ```text
-run_pc_jarvis.bat
+python pc_jarvis.py --speak
 ```
 
 The interactive launcher speaks replies with Windows text-to-speech. Type
@@ -278,8 +263,8 @@ status
 
 Run the background task worker:
 
-```powershell
-.\run_pc_worker.ps1
+```text
+python pc_jarvis.py --poll
 ```
 
 This polls Railway for pending tasks, claims them, performs safe local actions
@@ -287,8 +272,8 @@ that it understands, writes a result file, and updates the dashboard.
 
 Run optional PC awareness:
 
-```powershell
-.\run_pc_awareness.ps1
+```text
+python pc_jarvis.py --awareness
 ```
 
 Awareness mode logs foreground window titles only, so JARVIS can learn context

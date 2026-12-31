@@ -57,14 +57,15 @@ class Mark39LayoutTests(unittest.TestCase):
             self.assertIn(btn, toolbar)
 
     def test_installer_replaces_shortcut(self):
-        ps1 = (ROOT / "install_jarvis.ps1").read_text(encoding="utf-8")
-        self.assertIn('Join-Path $HOME "JARVIS"', ps1)
-        self.assertIn("JARVIS.lnk", ps1)
-        self.assertIn("JARVIS.ps1", ps1)
-        self.assertIn("Preserved", ps1)
-        self.assertIn("JARVIS-backup", ps1)
-        self.assertTrue((ROOT / "INSTALL_JARVIS.bat").is_file())
+        # No .ps1: JARVIS.bat -> jarvis_setup.py installs/cleans/runs.
+        setup = (ROOT / "jarvis_setup.py").read_text(encoding="utf-8")
+        self.assertIn('Path.home() / "jarvis"', setup)
+        self.assertIn("JARVIS.lnk", setup)
+        self.assertIn("PRESERVE_NAMES", setup)
+        self.assertIn("JARVIS-backup", setup)
+        self.assertTrue((ROOT / "JARVIS.bat").is_file())
         self.assertTrue((ROOT / "INSTALL_PC.md").is_file())
+        self.assertEqual(list(ROOT.rglob("*.ps1")), [])
 
 
 if __name__ == "__main__":

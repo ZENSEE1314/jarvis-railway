@@ -1,36 +1,38 @@
-# JARVIS on your PC — MARK XXXIX (read this, Zen)
+# JARVIS on your PC — read this, Zen
 
-## One file only: JARVIS.bat
-There is now **one** launcher. All the old `.bat` files
-(`INSTALL_JARVIS.bat`, `update_and_run_jarvis.bat`, `run_*.bat`,
-`build_pc_jarvis_exe.bat`) are removed automatically.
+## No .ps1 needed. One bat only: JARVIS.bat
+Clean layout, all in one folder `C:\Users\Zen See\jarvis`:
+
+- **`JARVIS.bat`** — the only launcher you ever double-click
+- **`jarvis_setup.py`** — downloads/updates, cleans old launchers, runs JARVIS
+- **the rest `.py`** (+ `desktop.html`, `skills/`) — JARVIS itself
+- **`.env`, memory, tasks, uploads** — yours, never overwritten or deleted
+
+All old `.bat` and `.ps1` files (`JARVIS.ps1`, `install_jarvis.ps1`,
+`run_*.ps1`, …) are deleted automatically on install/update.
+A backup zip is saved in your home folder first.
 
 ## First time / update
 1. GitHub → `ZENSEE1314/jarvis-railway` → green **Code** → **Download ZIP**.
 2. Open ZIP, double-click **`JARVIS.bat`**.
-3. It installs/updates `C:\Users\Zen See\jarvis`, backs up first, keeps
-   `.env`, memory and tasks, deletes the old `.bat` files, resets the
-   Desktop shortcut to `JARVIS.bat`, and launches.
+3. It installs into `C:\Users\Zen See\jarvis`, keeps `.env`/memory/tasks,
+   cleans old launchers, makes the Desktop shortcut, and launches.
+   No Python on the PC? The bat installs it (winget) first.
 
 ## Every day after that
-Double-click the Desktop **JARVIS** shortcut (or `JARVIS.bat` in
-`C:\Users\Zen See\jarvis`). It auto-updates first; if you are offline it
-still opens the version already on the PC.
+Double-click the Desktop **JARVIS** shortcut. It downloads the latest
+version first; offline, it still opens the version already on the PC.
 
-## Face swap (how it works now)
+## Face swap
 1. Type: `do face swap video`
-2. Jarvis creates a task on the **left, below calendar** and asks for what's
-   missing: **face image** + **video**.
-3. Drop both files into **FILE UPLOAD** (right side). He starts automatically.
-4. Watch the task: **WAITING INPUT → QUEUED → IN PROCESS** (timing bar,
-   elapsed + ETA) **→ COMPLETE** with the output path, or **FAILED** with why.
-   If FaceFusion is not installed he says so — say `install face swap`, then
-   `install face swap confirm`.
+2. Task appears **left, below calendar**; Jarvis asks for **face image** + **video**.
+3. Drop both into **FILE UPLOAD** (right). He starts automatically.
+4. Watch: **WAITING INPUT → QUEUED → IN PROCESS** (timing bar, elapsed + ETA)
+   **→ COMPLETE** with output path, or **FAILED** with why.
 
 ## Memory
-Every instruction + task result is saved on the PC. Close and reopen Jarvis:
-tasks, queue and memory are still there; a task interrupted mid-run is
-queued again automatically.
+Every instruction + task result is saved. Close and reopen: tasks, queue and
+memory are still there; an interrupted task is queued again automatically.
 
 ## Quick tests (COMMAND INPUT)
 `open video folder` · `move mouse to 500 400` · `list skills` · `task status`
