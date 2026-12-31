@@ -16,7 +16,10 @@ import time
 import urllib.request
 from pathlib import Path
 
-import segno
+try:
+    import segno
+except ImportError:  # PC without segno: QR text fallback, setup installs it
+    segno = None
 
 log = logging.getLogger("jarvis.walink")
 
@@ -174,7 +177,7 @@ class WhatsAppLink:
     # ---- for the settings page ----
     def public(self) -> dict:
         qr_image = ""
-        if self.state == "qr" and self.qr:
+        if self.state == "qr" and self.qr and segno is not None:
             qr_image = segno.make(self.qr, error="m").svg_data_uri(scale=6, border=2, dark="#000", light="#fff")
         return {"state": self.state, "detail": self.detail, "qr": qr_image, "number": self.number,
                 "unavailable": self.available()}

@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo
 
 import github_tools
 import integrations
+import connector_setup
 import mcp_client
 
 RECHECK_SECONDS = 600
@@ -19,9 +20,8 @@ DEFINITIONS = {
     "google": ("Google Workspace", [], "Gmail through an app password and Google Calendar through its iCal link. "
                "Drive and Docs aren't supported yet."),
     "github": ("GitHub", ["github_token"], "Read-only: your repositories, open pull requests and issues."),
-    "whatsapp": ("WhatsApp", ["whatsapp_owner", "whatsapp_token", "whatsapp_phone_id", "whatsapp_app_secret",
-                              "whatsapp_verify_token"], "Command Jarvis and get updates from your WhatsApp number."),
-    "mcp": ("Remote MCP server", ["mcp_url"], "Any MCP server: Jarvis lists its tools and can call them."),
+    "whatsapp": ("WhatsApp (QR link)", [], "Scan the QR in Connectors with your phone. No token needed."),
+    "mcp": ("MCP servers", [], "Free presets set up for you: Context7, DeepWiki, GitHub (saved token)."),
     "memory": ("Memory vault", [], "Linked notes you can open in Obsidian, optionally backed up to a private git repo."),
 }
 
@@ -35,8 +35,10 @@ def _configured(settings, cid: str) -> bool:
         return bool(settings.get("ics_url") or "gmail" in settings.get("imap_host").lower() and settings.get("imap_password"))
     if cid == "memory":
         return True
-    if cid == "whatsapp" and whatsapp_qr is not None and whatsapp_qr.state not in ("off", "unavailable"):
-        return True
+    if cid == "whatsapp":
+        return whatsapp_qr is not None or settings.get("whatsapp_qr").lower() in ("1", "true", "on", "yes")
+    if cid == "mcp":
+        return bool(connector_setup.mcp_servers(settings))
     return all(settings.get(k) for k in DEFINITIONS[cid][1])
 
 
@@ -52,7 +54,27 @@ def status_list(settings) -> list[dict]:
             state, detail = ("connected" if result["ok"] else "error"), result["detail"]
         else:
             state, detail = "configured", "Saved. Press Test to check it."
+        if cid == "whatsapp" and whatsapp_qr is not None:
+            detail = whatsapp_qr.detail or detail
+            if whatsapp_qr.connected:
+                state = "connected"
+            elif whatsapp_qr.state == "qr":
+                state, detail = "configured", "QR ready in Connectors - scan it with WhatsApp."
+            elif whatsapp_qr.state == "unavailable":
+                state, detail = "error", whatsapp_qr.detail
         out.append({"id": cid, "name": name, "status": state, "notes": notes, "detail": detail,
+                    "checked_at": result["at"] if result else None})
+    for server in connector_setup.mcp_servers(settings):
+        cid = "mcp:" + server["id"]
+        result = _results.get(cid)
+        if server["needs_token"] and not server["token"]:
+            state, detail = "not_configured", "Needs its token saved in Settings."
+        elif result:
+            state, detail = ("connected" if result["ok"] else "error"), result["detail"]
+        else:
+            state, detail = "configured", "Set up. Press Test to check it."
+        out.append({"id": cid, "name": server["name"], "status": state,
+                    "notes": server["url"], "detail": detail,
                     "checked_at": result["at"] if result else None})
     return out
 
@@ -91,9 +113,21 @@ def _check(settings, cid: str, vault=None) -> str:
         with urllib.request.urlopen(req, timeout=20) as resp:
             number = json.loads(resp.read()).get("display_phone_number", "?")
         return f"Token valid. Business number {number}."
-    if cid == "mcp":
-        tools = mcp_client.McpClient(settings.get("mcp_url"), settings.get("mcp_token")).list_tools()
-        return f"Connected. {len(tools)} tool(s): " + ", ".join(t["name"] for t in tools[:6])
+    if cid == "mcp" or cid.startswith("mcp:"):
+        servers = connector_setup.mcp_servers(settings)
+        if cid.startswith("mcp:"):
+            servers = [x for x in servers if x["id"] == cid[4:]]
+        if not servers:
+            raise RuntimeError("No MCP server set up.")
+        lines = []
+        for server in servers:
+            if server["needs_token"] and not server["token"]:
+                lines.append(server["name"] + ": token not saved yet")
+                continue
+            tools = mcp_client.McpClient(server["url"], server["token"]).list_tools()
+            lines.append(f"{server['name']}: {len(tools)} tool(s): "
+                         + ", ".join(t["name"] for t in tools[:6]))
+        return " | ".join(lines)
     if cid == "memory":
         if vault is None:
             return "Local notes ready."
@@ -104,7 +138,7 @@ def _check(settings, cid: str, vault=None) -> str:
 
 def test(settings, cid: str, vault=None) -> dict:
     """Check one connector for real and remember the result."""
-    if cid not in DEFINITIONS:
+    if cid not in DEFINITIONS and not cid.startswith("mcp:"):
         raise KeyError(cid)
     if not _configured(settings, cid):
         return next(s for s in status_list(settings) if s["id"] == cid)

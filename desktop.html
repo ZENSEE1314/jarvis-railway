@@ -212,7 +212,9 @@ async function openPanel(name){
   try{
     if(name==='connectors'){
       const d=await(await fetch('/api/connectors')).json();
-      $('drawerbody').innerHTML=(d.connectors||[]).map(c=>'<div class="row"><span class="st '+esc(c.status)+'">'+esc(c.status.replace('_',' ')).toUpperCase()+'</span><b>'+esc(c.name)+'</b><span>'+esc(c.notes)+'</span><span>'+esc(c.detail||'')+'</span><button onclick="testConnector(\''+esc(c.id)+'\',this)">Test</button> <button onclick="openPanel(\'settings\')">Set up</button></div>').join('')||'<div class="empty">No connectors.</div>';
+      $('drawerbody').innerHTML='<div class="row" id="wabox"><b>WhatsApp QR</b><span>Loading…</span></div>'
+        +(d.connectors||[]).map(c=>'<div class="row"><span class="st '+esc(c.status)+'">'+esc(c.status.replace('_',' ')).toUpperCase()+'</span><b>'+esc(c.name)+'</b><span>'+esc(c.notes)+'</span><span>'+esc(c.detail||'')+'</span><button onclick="testConnector(\''+esc(c.id)+'\',this)">Test</button> <button onclick="openPanel(\'settings\')">Set up</button></div>').join('');
+      loadWhatsApp();
     }else if(name==='email'){
       const d=await(await fetch('/api/email')).json();
       if(!d.configured){$('drawerbody').innerHTML='<div class="row"><b>Email not set up yet</b><span>Add IMAP host, user and app password in Settings, then come back here to see unread mail.</span><button onclick="openPanel(\'settings\')">Open Settings</button></div>';}
@@ -231,8 +233,10 @@ async function openPanel(name){
       $('drawerbody').innerHTML=
         field('imap_host','Email IMAP host (e.g. imap.gmail.com)')+field('imap_port','IMAP port','number')+field('imap_user','Email user')+field('imap_password','Email app password')
         +field('ics_url','Calendar iCal link')+field('github_token','GitHub token')
-        +field('whatsapp_owner','WhatsApp your number')+field('whatsapp_token','WhatsApp token')+field('whatsapp_phone_id','WhatsApp phone ID')
-        +field('mcp_name','MCP name')+field('mcp_url','MCP URL')+field('mcp_token','MCP token')
+        +'<div class="row"><b>WhatsApp = QR link</b><span>No token. Open Connectors, scan QR with WhatsApp &gt; Linked devices.</span><button onclick="openPanel(\'connectors\')">Show QR</button></div>'
+        +field('whatsapp_owner','WhatsApp your number (optional)')
+        +'<div class="row"><b>MCP presets already set up</b><span>Context7 + DeepWiki free, GitHub MCP uses saved GitHub token. Custom MCP below overrides/adds.</span></div>'
+        +field('mcp_name','Custom MCP name')+field('mcp_url','Custom MCP URL')+field('mcp_token','Custom MCP token')
         +field('timezone','Timezone (e.g. Asia/Jakarta)')
         +'<label>Jarvis voice replies</label><select id="set_voice"><option value="on"'+(voiceOn?' selected':'')+'>On</option><option value="off"'+(!voiceOn?' selected':'')+'>Off</option></select>'
         +'<button class="save" onclick="saveSettings(this)">Save settings</button><div class="empty" id="setsaved"></div>';
@@ -246,12 +250,23 @@ async function openPanel(name){
     }
   }catch(e){$('drawerbody').innerHTML='<div class="row"><b>Could not load</b><span>'+esc(e.message)+'</span></div>';}
 }
+async function loadWhatsApp(){
+  try{const w=await(await fetch('/api/whatsapp/link')).json();const box=$('wabox');if(!box)return;
+    box.innerHTML='<b>WhatsApp QR — '+esc(w.state)+'</b><span>'+esc(w.detail||w.unavailable||'')+'</span>'
+      +(w.qr?'<img alt="WhatsApp QR" style="width:220px;height:220px;background:#fff" src="'+w.qr+'"><span>Phone: WhatsApp &gt; Settings &gt; Linked devices &gt; Link a device</span>':'')
+      +(w.state==='connected'?'<button onclick="waAction(\'stop\',true)">Unlink</button>'
+        :'<button onclick="waAction(\'start\')">Link by QR</button>');
+    if(w.state==='qr'||w.state==='starting')setTimeout(loadWhatsApp,3000);
+  }catch(e){}}
+async function waAction(action,unlink){
+  await fetch('/api/whatsapp/link/'+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({unlink:!!unlink})});
+  loadWhatsApp();}
 async function testConnector(id,btn){btn.textContent='Testing…';
   try{const d=await(await fetch('/api/connectors/'+encodeURIComponent(id)+'/test',{method:'POST'})).json();
     btn.textContent=d.status==='connected'?'✓ Connected':'Test';openPanel('connectors');
   }catch(e){btn.textContent='Test failed';}}
 async function saveSettings(btn){btn.textContent='Saving…';
-  const keys=['imap_host','imap_port','imap_user','imap_password','ics_url','github_token','whatsapp_owner','whatsapp_token','whatsapp_phone_id','mcp_name','mcp_url','mcp_token','timezone'];
+  const keys=['imap_host','imap_port','imap_user','imap_password','ics_url','github_token','whatsapp_owner','mcp_name','mcp_url','mcp_token','timezone'];
   const body={};keys.forEach(k=>{const el=$('set_'+k);if(el)body[k]=el.value;});
   voiceOn=$('set_voice').value==='on';
   try{const d=await(await fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})).json();

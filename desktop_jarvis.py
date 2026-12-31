@@ -285,9 +285,39 @@ class DesktopState:
         self.actions = PcActions(work_dir, speak_enabled=speak)
         self.brain = LocalBrain(work_dir)
         self.settings = Settings(work_dir / "settings.json")
+        # Keep anything Zen set before: old install-folder / work-folder
+        # settings + legacy .env names + free MCP defaults, saved atomically.
+        here = Path(__file__).resolve().parent
+        self.settings.migrate([here / "settings.json",
+                               Path.home() / "jarvis" / "settings.json",
+                               work_dir / "data" / "settings.json"])
+        self.whatsapp = None
         self.polling = False
         self.poll_thread: threading.Thread | None = None
 
+
+    def attach_whatsapp(self, port: int) -> None:
+        """Start QR-linked WhatsApp on desktop (was server-only before)."""
+        try:
+            import wa_link
+        except Exception as exc:
+            print(f"WhatsApp QR not started: {exc}")
+            return
+        def on_message(text, image_b64=""):
+            self.brain.remember(f"WhatsApp: {text}", "whatsapp")
+            reply, handled = self.offline_reply(text or "Describe this photo")
+            if not handled:
+                data = self.api.chat(text)
+                reply = data.get("response") or data.get("error") or ""
+            if reply and self.whatsapp is not None:
+                self.whatsapp.send(reply[:3500])
+        self.whatsapp = wa_link.WhatsAppLink(
+            self.actions.work_dir, port, on_message)
+        connector_status.whatsapp_qr = self.whatsapp
+        auth = self.actions.work_dir / "wa_auth"
+        if self.settings.get("whatsapp_qr").lower() in ("1", "true", "on", "yes") or auth.exists():
+            self.whatsapp.start()
+            print(f"WhatsApp QR: {self.whatsapp.state} {self.whatsapp.detail}")
 
     # ---- Face-swap intake: ask for missing files, then really queue ----
     def faceswap_reply(self, text: str) -> tuple[str, bool]:
@@ -764,6 +794,12 @@ class DesktopHandler(BaseHTTPRequestHandler):
             if parsed.path == "/api/settings":
                 response(self, 200, {"settings": self.state.settings.public()})
                 return
+            if parsed.path == "/api/whatsapp/link":
+                wa = self.state.whatsapp
+                response(self, 200, wa.public() if wa else
+                         {"state": "unavailable", "detail": "WhatsApp QR not started.",
+                          "qr": "", "number": "", "unavailable": "not started"})
+                return
             if parsed.path == "/api/email":
                 st = self.state.settings
                 if not (st.get("imap_host") and st.get("imap_user") and st.get("imap_password")):
@@ -926,6 +962,22 @@ class DesktopHandler(BaseHTTPRequestHandler):
         if parsed.path == "/api/settings":
             response(self, 200, {"saved": self.state.settings.update(payload)})
             return
+        if parsed.path == "/internal/whatsapp/event":
+            wa = self.state.whatsapp
+            if wa is None or not wa.check_secret(self.headers.get("x-internal-secret", "")):
+                response(self, 403, {"error": "Forbidden"}); return
+            wa.handle_event(payload); response(self, 200, {"ok": True}); return
+        if parsed.path in ("/api/whatsapp/link/start", "/api/whatsapp/link/stop"):
+            wa = self.state.whatsapp
+            if wa is None:
+                response(self, 200, {"state": "unavailable", "detail": "WhatsApp QR not started.",
+                                     "qr": "", "number": "", "unavailable": "not started"}); return
+            if parsed.path.endswith("/start"):
+                self.state.settings.update({"whatsapp_qr": "on"}); wa.start()
+            else:
+                self.state.settings.update({"whatsapp_qr": "off"})
+                wa.stop(unlink=bool(payload.get("unlink")))
+            response(self, 200, wa.public()); return
         if parsed.path.startswith("/api/connectors/") and parsed.path.endswith("/test"):
             cid = parsed.path.split("/")[3]
             try:
@@ -990,6 +1042,7 @@ def main() -> int:
         print("  python desktop_jarvis.py --port 8766")
         return 1
     DesktopHandler.state.start_task_worker()
+    DesktopHandler.state.attach_whatsapp(args.port)
     # Muse bridge: poll Railway for Muse tasks, run them here on the PC.
     try:
         import bridge_worker as _bw

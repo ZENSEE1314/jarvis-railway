@@ -2,6 +2,8 @@
 import json
 import os
 import threading
+
+import connector_setup
 from pathlib import Path
 
 # key -> (environment variable fallback, is secret)
@@ -25,6 +27,7 @@ FIELDS = {
     "mcp_name": ("JARVIS_MCP_NAME", False),
     "mcp_url": ("JARVIS_MCP_URL", False),
     "mcp_token": ("JARVIS_MCP_TOKEN", True),
+    "mcp_servers": ("JARVIS_MCP_SERVERS", False),
 }
 
 
@@ -34,10 +37,53 @@ class Settings:
         self.lock = threading.Lock()
 
     def _load(self) -> dict:
-        try:
-            return json.loads(self.path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return {}
+        for candidate in (self.path, self.path.with_suffix(".json.bak")):
+            try:
+                data = json.loads(candidate.read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    return data
+            except (OSError, ValueError):
+                continue
+        return {}
+
+    def migrate(self, legacy_paths=()) -> list[str]:
+        """Merge old settings files + legacy .env names + free defaults.
+
+        Existing saved values always win; anything Zen set before is kept.
+        Returns keys filled in. Safe to call on every start.
+        """
+        with self.lock:
+            data = self._load()
+            for legacy in legacy_paths:
+                try:
+                    old = json.loads(Path(legacy).read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    continue
+                if isinstance(old, dict):
+                    for k, v in old.items():
+                        if v not in (None, "") and data.get(k) in (None, ""):
+                            data[k] = v
+            migrated = connector_setup.migrate(data)
+            changed = [k for k, v in migrated.items() if data.get(k) != v]
+            if changed or not self.path.exists():
+                self._save(migrated)
+            return changed
+
+    def _save(self, data: dict) -> None:
+        """Atomic save with backup, so a crash never wipes saved settings."""
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        if self.path.exists():
+            try:
+                self.path.with_suffix(".json.bak").write_bytes(self.path.read_bytes())
+            except OSError:
+                pass
+        tmp = self.path.with_suffix(".json.tmp")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, self.path)
 
     def get(self, key: str, default: str = "") -> str:
         value = self._load().get(key)
@@ -63,10 +109,7 @@ class Settings:
                 if data.get(key) != value:
                     data[key] = value
                     changed.append(key)
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                json.dump(data, f, indent=2)
+            self._save(data)
         return changed
 
     def public(self) -> dict:
