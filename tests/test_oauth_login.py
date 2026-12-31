@@ -8,7 +8,7 @@ def make(tmp):
 
 def test_github_reuses_saved_token(tmp_path, monkeypatch):
     s = make(tmp_path); s.update({"github_token": "tok123"})
-    monkeypatch.setattr(oauth_login, "_get_json", lambda u, t: {"login": "zen"})
+    monkeypatch.setattr(oauth_login, "_get_json", lambda u, t, **kw: {"login": "zen"})
     r = oauth_login.github_start(s)
     assert r["state"] == "connected" and r["login"] == "zen"
     assert "tok123" not in str(r)
@@ -16,7 +16,7 @@ def test_github_reuses_saved_token(tmp_path, monkeypatch):
 def test_github_reuses_gh_cli(tmp_path, monkeypatch):
     s = make(tmp_path)
     monkeypatch.setattr(oauth_login, "_gh_cli_token", lambda: "ghtok")
-    monkeypatch.setattr(oauth_login, "_get_json", lambda u, t: {"login": "zen"})
+    monkeypatch.setattr(oauth_login, "_get_json", lambda u, t, **kw: {"login": "zen"})
     assert oauth_login.github_start(s)["state"] == "connected"
     assert s.get("github_token") == "ghtok"
 

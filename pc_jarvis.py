@@ -43,7 +43,8 @@ class JarvisApi:
         self.server_url = server_url.rstrip("/")
         self.token = token
 
-    def request(self, method: str, path: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
+    def request(self, method: str, path: str, body: dict[str, Any] | None = None,
+                timeout: float = 60) -> dict[str, Any]:
         data = None
         headers = {"Content-Type": "application/json"}
         if self.token:
@@ -52,7 +53,7 @@ class JarvisApi:
             data = json.dumps(body).encode("utf-8")
         req = urllib.request.Request(self.server_url + path, data=data, headers=headers, method=method)
         try:
-            with urllib.request.urlopen(req, timeout=60) as resp:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
                 return json.loads(resp.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
             text = exc.read().decode("utf-8", errors="replace")

@@ -20,9 +20,10 @@ def _decode(value: str) -> str:
         return (value or "").strip()
 
 
-def fetch_unread(host: str, port: int, user: str, password: str, limit: int = MAX_EMAILS) -> list[dict]:
+def fetch_unread(host: str, port: int, user: str, password: str, limit: int = MAX_EMAILS,
+                 timeout: float = 20) -> list[dict]:
     """Newest unread messages (sender, subject, date). Opens the inbox read-only so nothing is marked as read."""
-    box = imaplib.IMAP4_SSL(host, port, timeout=20)
+    box = imaplib.IMAP4_SSL(host, port, timeout=timeout)
     try:
         box.login(user, password)
         box.select("INBOX", readonly=True)
@@ -48,9 +49,10 @@ def fetch_unread(host: str, port: int, user: str, password: str, limit: int = MA
             pass
 
 
-def fetch_unread_oauth(user: str, access_token: str, limit: int = MAX_EMAILS) -> list[dict]:
+def fetch_unread_oauth(user: str, access_token: str, limit: int = MAX_EMAILS,
+                       timeout: float = 20) -> list[dict]:
     """Gmail unread via OAuth XOAUTH2, read-only."""
-    box = imaplib.IMAP4_SSL("imap.gmail.com", 993, timeout=20)
+    box = imaplib.IMAP4_SSL("imap.gmail.com", 993, timeout=timeout)
     try:
         auth = f"user={user}\x01auth=Bearer {access_token}\x01\x01".encode()
         box.authenticate("XOAUTH2", lambda _: auth)
@@ -80,11 +82,11 @@ def format_emails(items: list[dict]) -> str:
 
 
 # ---- Calendar ----
-def fetch_ics(url: str) -> str:
+def fetch_ics(url: str, timeout: float = ICS_TIMEOUT_SECONDS) -> str:
     url = re.sub(r"^webcal://", "https://", url.strip(), flags=re.IGNORECASE)
     if not url.lower().startswith("https://"):
         raise ValueError("Calendar link must be an https:// or webcal:// address.")
-    with urllib.request.urlopen(url, timeout=ICS_TIMEOUT_SECONDS) as resp:
+    with urllib.request.urlopen(url, timeout=timeout) as resp:
         return resp.read(MAX_ICS_BYTES).decode("utf-8", errors="replace")
 
 

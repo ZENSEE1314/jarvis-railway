@@ -40,18 +40,18 @@ def status(service: str) -> dict:
         return dict(_state.get(service, {"state": "idle"}))
 
 
-def _post(url: str, data: dict, headers: dict | None = None) -> dict:
+def _post(url: str, data: dict, headers: dict | None = None, timeout: float = 20) -> dict:
     req = urllib.request.Request(
         url, data=urllib.parse.urlencode(data).encode(),
         headers={"Accept": "application/json", **(headers or {})})
-    with urllib.request.urlopen(req, timeout=20) as resp:
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode() or "{}")
 
 
-def _get_json(url: str, token: str) -> dict:
+def _get_json(url: str, token: str, timeout: float = 20) -> dict:
     req = urllib.request.Request(url, headers={
         "Authorization": f"Bearer {token}", "Accept": "application/json"})
-    with urllib.request.urlopen(req, timeout=20) as resp:
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode() or "{}")
 
 
@@ -63,7 +63,7 @@ def _gh_cli_token() -> str:
         return ""
     try:
         out = subprocess.run([exe, "auth", "token"], capture_output=True,
-                             text=True, timeout=10)
+                             text=True, timeout=3)
         return out.stdout.strip() if out.returncode == 0 else ""
     except Exception:
         return ""
@@ -76,7 +76,7 @@ def github_start(settings) -> dict:
         if not settings.get("github_token"):
             settings.update({"github_token": token})
         try:
-            login = _get_json("https://api.github.com/user", token).get("login", "")
+            login = _get_json("https://api.github.com/user", token, timeout=3).get("login", "")
         except Exception:
             login = settings.get("github_login")
         if login:
@@ -175,7 +175,7 @@ def gmail_callback(settings, code: str, redirect_uri: str) -> dict:
         return _set("gmail", state="error", detail=f"Gmail link failed: {exc}")
 
 
-def gmail_access_token(settings) -> str:
+def gmail_access_token(settings, timeout: float = 20) -> str:
     """Fresh Gmail access token from the saved refresh token ('' if none)."""
     refresh = settings.get("gmail_refresh_token")
     if not refresh:
@@ -183,5 +183,5 @@ def gmail_access_token(settings) -> str:
     d = _post("https://oauth2.googleapis.com/token", {
         "refresh_token": refresh, "client_id": settings.get("google_client_id"),
         "client_secret": settings.get("google_client_secret"),
-        "grant_type": "refresh_token"})
+        "grant_type": "refresh_token"}, timeout=timeout)
     return d.get("access_token", "")

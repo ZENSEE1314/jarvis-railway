@@ -283,7 +283,7 @@ class McpAndConnectorTests(unittest.TestCase):
         st = server.settings
         st.update({"github_token": "tok", "imap_host": "imap.gmail.com", "imap_user": "me@x", "imap_password": "pw"})
         orig = (github_tools.whoami, connectors.integrations.fetch_unread)
-        github_tools.whoami = lambda token: "octocat"
+        github_tools.whoami = lambda token, **kw: "octocat"
         connectors.integrations.fetch_unread = lambda *a, **k: [{"id": "1", "from": "a", "subject": "b", "date": ""}]
         try:
             self.assertEqual(connectors.test(st, "github")["detail"], "Signed in as octocat.")

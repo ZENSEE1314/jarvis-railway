@@ -45,6 +45,7 @@ class WhatsAppLink:
         self.wanted = False
         self.seen: list[str] = []
         self.lock = threading.Lock()
+        self._qr_cache: tuple[str, str] = ("", "")  # (qr text, svg) — segno is not free
 
     # ---- availability ----
     def available(self) -> str:
@@ -161,7 +162,7 @@ class WhatsAppLink:
         req = urllib.request.Request(f"http://127.0.0.1:{self.bridge_port}{path}", data=json.dumps(body).encode(),
                                      headers={"content-type": "application/json", "x-internal-secret": self.secret},
                                      method="POST")
-        with urllib.request.urlopen(req, timeout=20) as resp:
+        with urllib.request.urlopen(req, timeout=3) as resp:
             return json.loads(resp.read() or b"{}")
 
     def send(self, text: str) -> bool:
@@ -178,6 +179,9 @@ class WhatsAppLink:
     def public(self) -> dict:
         qr_image = ""
         if self.state == "qr" and self.qr and segno is not None:
-            qr_image = segno.make(self.qr, error="m").svg_data_uri(scale=6, border=2, dark="#000", light="#fff")
+            if self._qr_cache[0] != self.qr:
+                self._qr_cache = (self.qr, segno.make(
+                    self.qr, error="m").svg_data_uri(scale=6, border=2, dark="#000", light="#fff"))
+            qr_image = self._qr_cache[1]
         return {"state": self.state, "detail": self.detail, "qr": qr_image, "number": self.number,
                 "unavailable": self.available()}

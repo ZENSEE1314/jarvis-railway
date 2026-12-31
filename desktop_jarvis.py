@@ -604,7 +604,7 @@ class DesktopState:
         return "", False
 
     def dashboard(self) -> dict[str, Any]:
-        remote = self.api.request("GET", "/api/dashboard")
+        remote = self.api.request("GET", "/api/dashboard", timeout=3)
         if not isinstance(remote, dict) or remote.get("error"):
             remote = {"agents": [], "tasks": [], "memory": [], "logs": [], "connectors": [], "counts": {}}
         reminders = self.brain.reminders()
@@ -659,11 +659,11 @@ class DesktopState:
                 return None  # not set up yet
             if st.get("gmail_refresh_token"):
                 return integrations.fetch_unread_oauth(
-                    st.get("imap_user"), oauth_login.gmail_access_token(st),
-                    limit=5)
+                    st.get("imap_user"), oauth_login.gmail_access_token(st, timeout=5),
+                    limit=5, timeout=5)
             return integrations.fetch_unread(
                 st.get("imap_host"), int(st.get("imap_port", "993") or 993),
-                st.get("imap_user"), st.get("imap_password"), limit=5)
+                st.get("imap_user"), st.get("imap_password"), limit=5, timeout=5)
 
         result = startup_briefing.build_briefing(
             weather_fn=lambda: weather_service.get_weather(
@@ -819,7 +819,10 @@ class DesktopHandler(BaseHTTPRequestHandler):
                 response(self, 200 if task else 404, task or {"error": "No such task"})
                 return
             if parsed.path == "/api/connectors":
-                response(self, 200, {"connectors": connector_status.status_list(self.state.settings)})
+                # Instant: cached status only. Real checks run behind it.
+                connector_status.refresh_async(self.state.settings)
+                response(self, 200, {"connectors": connector_status.status_list(self.state.settings),
+                                     "cached": True})
                 return
             if parsed.path == "/api/settings":
                 response(self, 200, {"settings": self.state.settings.public()})
@@ -852,11 +855,12 @@ class DesktopHandler(BaseHTTPRequestHandler):
                     return
                 try:
                     items = (integrations.fetch_unread_oauth(
-                        st.get("imap_user"), oauth_login.gmail_access_token(st))
+                        st.get("imap_user"), oauth_login.gmail_access_token(st, timeout=5),
+                        timeout=5)
                         if st.get("gmail_refresh_token") else
                         integrations.fetch_unread(
                         st.get("imap_host"), int(st.get("imap_port", "993") or 993),
-                        st.get("imap_user"), st.get("imap_password")))
+                        st.get("imap_user"), st.get("imap_password"), timeout=5))
                     response(self, 200, {"configured": True, "emails": items})
                 except Exception as exc:
                     response(self, 200, {"configured": True, "emails": [],
@@ -866,7 +870,7 @@ class DesktopHandler(BaseHTTPRequestHandler):
                 response(self, 200, system_stats())
                 return
             if parsed.path == "/api/health":
-                remote = self.state.api.request("GET", "/health")
+                remote = self.state.api.request("GET", "/health", timeout=3)
                 if not isinstance(remote, dict):
                     remote = {}
                 status = agent_status()
@@ -1033,6 +1037,11 @@ class DesktopHandler(BaseHTTPRequestHandler):
                 self.state.settings.update({"whatsapp_qr": "off"})
                 wa.stop(unlink=bool(payload.get("unlink")))
             response(self, 200, wa.public()); return
+        if parsed.path == "/api/connectors/refresh":
+            started = connector_status.refresh_async(self.state.settings, force=True)
+            response(self, 202, {"refreshing": started,
+                                 "connectors": connector_status.status_list(self.state.settings)})
+            return
         if parsed.path.startswith("/api/connectors/") and parsed.path.endswith("/test"):
             cid = parsed.path.split("/")[3]
             try:
@@ -1101,6 +1110,7 @@ def main() -> int:
         return 1
     DesktopHandler.state.start_task_worker()
     DesktopHandler.state.attach_whatsapp(args.port)
+    connector_status.refresh_async(DesktopHandler.state.settings, force=True)  # warm cache off UI path
     # Muse bridge: poll Railway for Muse tasks, run them here on the PC.
     try:
         import bridge_worker as _bw
