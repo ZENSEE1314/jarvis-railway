@@ -181,3 +181,16 @@ class InstantActionTests(unittest.TestCase):
                 self.assertIn(name, tools)
             # Non-Windows test box: clear reason, never a hang/crash.
             self.assertIn("Windows", tools["mouse_move"]["run"]({"x": 1, "y": 2}))
+
+
+class DesktopLayoutTests(unittest.TestCase):
+    def test_all_tasks_left_below_calendar_no_tasks_button(self):
+        html = (Path(__file__).resolve().parent.parent / "desktop.html").read_text(
+            encoding="utf-8")
+        left = html.split('<aside class="left">')[1].split("</aside>")[0]
+        self.assertIn("CALENDAR", left)
+        self.assertIn("ALL TASKS", left)
+        self.assertLess(left.index("CALENDAR"), left.index("ALL TASKS"))
+        self.assertNotIn("Run Tasks", html)
+        self.assertNotIn("slice(0,10)", html)  # all tasks render, not first 10
+        self.assertEqual(html.count('id="tasks"'), 1)
