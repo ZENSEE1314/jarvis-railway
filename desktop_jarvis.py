@@ -27,6 +27,9 @@ from self_upgrade import install_face_swap, self_upgrade
 import desktop_control
 from instant_commands import parse_mouse, parse_open_target
 from mark_tools import handle_mark_tool, open_target
+import connectors as connector_status
+import integrations
+from settings_store import Settings
 from next_step import IMAGE_EXTS, VIDEO_EXTS, is_action, is_followup, queued_reply, upload_options
 
 ENV_FILE = load_env()  # .env next to this file / cwd; real env vars win
@@ -281,6 +284,7 @@ class DesktopState:
         self.api = JarvisApi(server_url, token)
         self.actions = PcActions(work_dir, speak_enabled=speak)
         self.brain = LocalBrain(work_dir)
+        self.settings = Settings(work_dir / "settings.json")
         self.polling = False
         self.poll_thread: threading.Thread | None = None
 
@@ -754,6 +758,26 @@ class DesktopHandler(BaseHTTPRequestHandler):
                                            parsed.path.rsplit("/", 1)[-1])
                 response(self, 200 if task else 404, task or {"error": "No such task"})
                 return
+            if parsed.path == "/api/connectors":
+                response(self, 200, {"connectors": connector_status.status_list(self.state.settings)})
+                return
+            if parsed.path == "/api/settings":
+                response(self, 200, {"settings": self.state.settings.public()})
+                return
+            if parsed.path == "/api/email":
+                st = self.state.settings
+                if not (st.get("imap_host") and st.get("imap_user") and st.get("imap_password")):
+                    response(self, 200, {"configured": False, "emails": []})
+                    return
+                try:
+                    items = integrations.fetch_unread(
+                        st.get("imap_host"), int(st.get("imap_port", "993") or 993),
+                        st.get("imap_user"), st.get("imap_password"))
+                    response(self, 200, {"configured": True, "emails": items})
+                except Exception as exc:
+                    response(self, 200, {"configured": True, "emails": [],
+                                         "error": f"{type(exc).__name__}: {str(exc)[:160]}"})
+                return
             if parsed.path == "/api/system":
                 response(self, 200, system_stats())
                 return
@@ -899,6 +923,16 @@ class DesktopHandler(BaseHTTPRequestHandler):
             response(self, 200, {"response": ai_text, "local": False, "mode": "online", "dashboard": data.get("dashboard")})
             return
 
+        if parsed.path == "/api/settings":
+            response(self, 200, {"saved": self.state.settings.update(payload)})
+            return
+        if parsed.path.startswith("/api/connectors/") and parsed.path.endswith("/test"):
+            cid = parsed.path.split("/")[3]
+            try:
+                response(self, 200, connector_status.test(self.state.settings, cid))
+            except KeyError:
+                response(self, 404, {"error": "Unknown connector"})
+            return
         if parsed.path == "/api/speak":
             self.state.actions.say(str(payload.get("text", "")))
             response(self, 200, {"ok": True})
