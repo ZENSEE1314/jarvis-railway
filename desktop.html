@@ -287,7 +287,7 @@ async function saveSettings(btn){btn.textContent='Saving…';
 document.addEventListener('keydown',e=>{if(e.key==='Escape')closePanel();});
 
 function speak(text){if(!voiceOn)return;try{fetch('/api/speak',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:String(text).slice(0,600)})});}catch(e){}}
-function toggleFloat(){window.open(location.href,'jarvis-float','width=520,height=760');}
+function toggleFloat(){if(window.pywebview&&window.pywebview.api){window.pywebview.api.toggle_float();}else{alert('Float works in the JARVIS PC app window.');}}
 function toggleMic(){micOn=!micOn;
   $('micbtn').textContent=micOn?'🎙 MICROPHONE ACTIVE':'🎙 MICROPHONE OFF';
   $('micbtn').classList.toggle('off',!micOn);
