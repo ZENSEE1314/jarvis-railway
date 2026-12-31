@@ -298,6 +298,20 @@ class DesktopState:
                 int(click.group(3)) if click.group(3) else None,
                 "right" if "right" in click.group(1) else "left",
                 "double" in click.group(1)), True
+        scroll = re.match(r"^scroll\s+(up|down)(?:\s+(\d+))?$", lowered)
+        if scroll:
+            n = int(scroll.group(2) or 5)
+            return desktop_control.mouse_scroll(n if scroll.group(1) == "up" else -n), True
+        if lowered in {"next tab", "switch tab"}:
+            return desktop_control.press_key("ctrl+tab"), True
+        if lowered in {"zoom in", "zoom out"}:
+            return desktop_control.press_key("ctrl+" + ("=" if lowered == "zoom in" else "-")), True
+        if lowered in {"list skills", "show skills", "skills"}:
+            try:
+                from skills_loader import list_skills
+                return "Bundled skills: " + ", ".join(list_skills()), True
+            except Exception:
+                return "No bundled skills found.", True
         if lowered in {"screenshot", "take screenshot", "take a screenshot"}:
             return desktop_control.screenshot(self.actions.work_dir), True
         typed = re.match(r"^type\s+(.+)$", text.strip(), flags=re.I)

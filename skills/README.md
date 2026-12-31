@@ -1,0 +1,42 @@
+# Bundled skills
+
+Methods copied from Muse custom skills for JARVIS. Free path first; no hooks, installers, or paid keys bundled. Agent loop injects matching skills via skills_loader.py.
+
+- agent_initiated_follow_ups
+- animated_video_frame_qa
+- antialgorithm
+- anyone3d
+- app_rebuild_parity
+- astra_animation
+- blender_location
+- bloodshot_film_studio
+- bloodshot_upstream
+- cell_shaded_3d
+- cinecode
+- cinematic_blender_shots
+- claude_shorts
+- coding_stack_5
+- earshot
+- every_frame_is_code
+- external_skill_adoption
+- find_skills
+- harness2_self_improve
+- live_incident_code_fix
+- make_the_film
+- motion_design
+- multi_agent_video
+- odysseus_studio
+- open_generative_ai
+- proactive_work_touch_gate
+- python_agent_coding
+- reborn_wave_design
+- remotion_video
+- scrolltide_ai_studio
+- sculta_3d
+- social_media_system
+- social_publishing_account_gate
+- sprite_stacking
+- steal_upstream
+- steal_video_style
+- virality_predictor
+- visualize
