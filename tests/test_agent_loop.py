@@ -65,3 +65,60 @@ class AgentLoopTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RobustnessTests(unittest.TestCase):
+    """Regressions for why JARVIS felt broken on the PC (2026-12-31 audit)."""
+
+    def test_json_action_in_fence_and_prose(self):
+        from agent_loop import _parse_json_action
+        self.assertEqual(
+            _parse_json_action('Sure!\n```json\n{"tool": "list_files", "args": {"location": "documents"}}\n```\n{ok}'),
+            {"tool": "list_files", "args": {"location": "documents"}})
+        self.assertEqual(
+            _parse_json_action('<tool_call>{"name": "read_file", "arguments": {"path": "a.txt"}}</tool_call>'),
+            {"tool": "read_file", "args": {"path": "a.txt"}})
+        self.assertEqual(_parse_json_action('{"final": "done"} extra }'),
+                         {"final": "done"})
+
+    def test_native_call_with_dict_arguments_and_list_content(self):
+        replies = iter([
+            {"content": [{"type": "text", "text": ""}],
+             "tool_calls": [{"function": {"name": "write_file",
+                                          "arguments": {"path": "x.txt", "content": "hi"}}}]},
+            {"content": "done"},
+        ])
+        with tempfile.TemporaryDirectory() as tmp:
+            result = run_agent("write x", Path(tmp), call_model=lambda m, t: next(replies))
+            self.assertTrue(result["ok"], result)
+            self.assertEqual((Path(tmp) / "x.txt").read_text(), "hi")
+
+    def test_read_relative_path_reads_work_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tools = make_tools(Path(tmp))
+            tools["write_file"]["run"]({"path": "hello.txt", "content": "hello zen"})
+            self.assertEqual(tools["read_file"]["run"]({"path": "hello.txt"}), "hello zen")
+
+    def test_repeated_identical_call_stops_with_error(self):
+        same = {"content": "", "tool_calls": [{"id": "1", "function": {
+            "name": "list_files", "arguments": '{"location": "documents"}'}}]}
+        with tempfile.TemporaryDirectory() as tmp:
+            result = run_agent("loop", Path(tmp), call_model=lambda m, t: dict(same))
+            self.assertFalse(result["ok"])
+            self.assertIn("repeating", result["error"])
+
+    def test_empty_reply_retries_once(self):
+        replies = iter([{"content": ""}, {"content": "recovered"}])
+        with tempfile.TemporaryDirectory() as tmp:
+            result = run_agent("hi", Path(tmp), call_model=lambda m, t: next(replies))
+            self.assertEqual(result["reply"], "recovered")
+
+    def test_tool_crash_is_reported_to_model_not_raised(self):
+        replies = iter([
+            {"content": '{"tool": "read_file", "args": {"path": "missing.txt"}}'},
+            {"content": "It was missing."},
+        ])
+        with tempfile.TemporaryDirectory() as tmp:
+            result = run_agent("read", Path(tmp), call_model=lambda m, t: next(replies))
+            self.assertTrue(result["ok"])
+            self.assertIn("Not a file", result["steps"][0]["result"])

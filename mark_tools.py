@@ -98,7 +98,10 @@ def open_target(target: str) -> str:
         return f"Opened URL: {target}"
     path = resolve_path(target)
     if path.exists():
-        os.startfile(str(path))  # type: ignore[attr-defined]
+        if hasattr(os, "startfile"):
+            os.startfile(str(path))  # type: ignore[attr-defined]
+        else:
+            webbrowser.open(path.as_uri())
         return f"Opened: {path}"
     command = normalize_app(target)
     try:
@@ -134,8 +137,16 @@ def find_files(query: str, location: str = "documents", limit: int = 20) -> str:
         return f"Search folder not found: {path}"
     query = query.strip().lower()
     results = []
+    scanned = 0
     for item in path.rglob("*"):
-        if item.is_file() and query in item.name.lower():
+        scanned += 1
+        if scanned > 5000:  # whole-Documents scans used to hang the chat
+            break
+        try:
+            is_file = item.is_file()
+        except OSError:
+            continue
+        if is_file and query in item.name.lower():
             try:
                 results.append(f"{item.name} ({format_size(item.stat().st_size)}) - {item.parent}")
             except OSError:
@@ -222,26 +233,26 @@ def handle_mark_tool(text: str) -> tuple[str, bool]:
     if any(phrase in lowered for phrase in ["list documents", "show documents"]):
         return list_files("documents"), True
 
-    find_match = re.search(r"\bfind\s+(?:file|files)?\s*(?:called|named)?\s*(.+)", text, re.I)
+    find_match = re.match(r"^(?:please\s+)?find\s+(?:file|files)\s+(?:called|named)?\s*(.+)", text, re.I)
     if find_match:
         query = find_match.group(1).strip()
         return find_files(query), True
 
-    read_match = re.search(r"\bread\s+(?:file\s+)?(.+)", text, re.I)
+    read_match = re.match(r"^(?:please\s+)?read\s+file\s+(.+)", text, re.I)
     if read_match:
         return read_file(read_match.group(1)), True
 
-    folder_match = re.search(r"\bcreate\s+(?:folder|directory)\s+(.+)", text, re.I)
+    folder_match = re.match(r"^(?:please\s+)?create\s+(?:folder|directory)\s+(.+)", text, re.I)
     if folder_match:
         return create_folder(folder_match.group(1)), True
 
-    write_match = re.search(r"\bwrite\s+(.+?)\s+to\s+file\s+(.+)", text, re.I)
+    write_match = re.match(r"^(?:please\s+)?write\s+(.+?)\s+to\s+file\s+(.+)", text, re.I)
     if write_match:
         return write_file(write_match.group(2), write_match.group(1)), True
 
-    if "organize desktop" in lowered:
+    if lowered in {"organize desktop", "organise desktop", "clean desktop"}:
         return organize_desktop(), True
-    if "disk usage" in lowered or "storage usage" in lowered or "free space" in lowered:
+    if lowered in {"disk usage", "storage usage", "free space", "how much free space"}:
         return disk_usage("home"), True
 
     return "", False

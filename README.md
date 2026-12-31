@@ -137,6 +137,55 @@ Or double-click:
 run_desktop_jarvis.bat
 ```
 
+### PC agent (free models, acts on your PC)
+
+Desktop chat runs a real agent loop on the PC: the model calls tools
+(read/write/edit files, run shell, fetch pages, open apps), sees the
+results, verifies, then answers. Free models only, in order:
+FreeLLMAPI gateway -> Gemini free tier (if `GEMINI_API_KEY` set) ->
+local Ollama. No paid API.
+
+Setup:
+
+1. Copy `env.example` to `.env` in the same folder as `desktop_jarvis.py`.
+2. Put your gateway key in `FREELLM_API_KEY`. `FREELLM_URL` must be
+   reachable from the PC (`http://localhost:3001/v1` only if the gateway
+   runs on this PC).
+3. Check everything: `python check_jarvis.py` (never prints key values).
+4. Start: double-click `update_and_run_jarvis.bat` (pulls latest, checks,
+   starts), or `run_desktop_jarvis.bat`.
+5. Test: ask "create hello.txt with hello zen, then read it back".
+   The file lands in the Jarvis Work folder.
+
+If the agent fails, the chat now shows the real reason (gateway not
+reachable, key rejected, rate limited) instead of a generic reply.
+
+### Face swap, Muse bridge, self-upgrade
+
+- **Face swap (local, GPU):** ask JARVIS to swap a face from a source image
+  onto a target image/video. It uses FaceFusion + inswapper headless
+  (`face_swap` tool) when installed; if not, it says so and gives the
+  install command instead of refusing. Install: say `install face swap`,
+  then `install face swap confirm` (background task, downloads FaceFusion
+  into the Jarvis Work folder; set `FACEFUSION_DIR` in `.env` to use an
+  existing install). Output lands in `Jarvis Work\face_swap\`.
+- **Muse tasks JARVIS:** three routes, same queue
+  (`Jarvis Work\jarvis_tasks\pending|running|done|failed\*.json`):
+  1. File/CLI: `python muse_bridge.py add "..."`, `list`, `wait <id>`.
+  2. Local API: `POST http://127.0.0.1:8765/api/tasks`
+     `{"prompt": "...", "kind": "agent|face_swap|install_face_swap|self_upgrade", "source": "muse"}`,
+     `GET /api/tasks`, `GET /api/tasks/<id>`. Set `JARVIS_TASK_TOKEN` in
+     `.env` to require an `X-Jarvis-Token` header.
+  3. Remote: Muse creates a task on the Railway server (`POST /api/tasks`);
+     the desktop app polls it (set `JARVIS_PC_POLL=0` to disable), runs the
+     agent loop on the PC, and completes it with the result.
+  Say `task status` in chat to see the queue.
+- **Self-upgrade:** say `upgrade yourself`. JARVIS runs
+  `git pull --ff-only`, compiles, and runs its unit tests; a dirty tree
+  stops it instead of overwriting local changes. Restart after upgrading.
+
+
+
 Build a Windows `.exe`:
 
 ```powershell
