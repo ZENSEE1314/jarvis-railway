@@ -7,6 +7,7 @@ support. It uses the Railway JARVIS server as the online brain.
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import os
 import re
@@ -282,6 +283,73 @@ class DesktopState:
         self.polling = False
         self.poll_thread: threading.Thread | None = None
 
+
+    # ---- Face-swap intake: ask for missing files, then really queue ----
+    def faceswap_reply(self, text: str) -> tuple[str, bool]:
+        lowered = text.lower()
+        if "face" not in lowered or "swap" not in lowered:
+            return "", False
+        if "install" in lowered:
+            return "", False  # install commands handled below
+        work = self.actions.work_dir
+        task = task_queue.find_waiting(work, "face_swap")
+        payload = dict((task or {}).get("payload") or {})
+        # Paths typed in chat count as supplied files.
+        for raw in re.findall(r'[A-Za-z]:\\[^\s"\']+|~?/[^\s"\']+', text):
+            ext = Path(raw.strip(".,")).suffix.lower()
+            if ext in {".jpg", ".jpeg", ".png", ".webp"}:
+                payload["source"] = raw.strip(".,")
+            elif ext in {".mp4", ".mov", ".mkv", ".webm", ".m4v"}:
+                payload["target"] = raw.strip(".,")
+        if task is None:
+            task = task_queue.enqueue(work, "Face swap video", kind="face_swap",
+                                      source="zen", payload=payload, status="waiting")
+        elif payload != (task.get("payload") or {}):
+            task = task_queue.update_task(work, task["id"], payload=payload) or task
+        return self._faceswap_next(task), True
+
+    def _faceswap_next(self, task: dict[str, Any]) -> str:
+        payload = task.get("payload") or {}
+        missing = []
+        if not payload.get("source"):
+            missing.append("1) FACE IMAGE (photo of the face to use)")
+        if not payload.get("target"):
+            missing.append("2) VIDEO (the video to swap into)")
+        if missing:
+            task_queue.update_task(self.actions.work_dir, task["id"], status="waiting",
+                                   stage="Waiting for: " + ", ".join(m.split(")")[0] + ")" for m in missing),
+                                   progress=0)
+            return ("Face swap task created on the left (WAITING INPUT). "
+                    "Send me:\n" + "\n".join(missing) +
+                    "\nDrop the file(s) in FILE UPLOAD on the right. "
+                    "As soon as I have both, I start automatically - no need to ask again.")
+        task_queue.update_task(self.actions.work_dir, task["id"], status="pending",
+                               stage="Queued", progress=0, payload=payload)
+        return (f"Got both files. Face swap is QUEUED and will start by itself "
+                f"(task {task['id']}). Watch ALL TASKS on the left: "
+                "Queued -> In process (timing bar) -> Complete, with the output path.")
+
+    def receive_upload(self, name: str, data_b64: str) -> tuple[str, dict[str, Any] | None]:
+        safe = Path(name or "upload.bin").name
+        uploads = self.actions.work_dir / "uploads"; uploads.mkdir(parents=True, exist_ok=True)
+        dest = uploads / f"{datetime.now().strftime('%Y%m%d%H%M%S')}-{safe}"
+        dest.write_bytes(base64.b64decode(data_b64))
+        ext = dest.suffix.lower()
+        task = task_queue.find_waiting(self.actions.work_dir, "face_swap")
+        if task is None:
+            return f"Saved {dest.name}. Tell me what to do with it.", None
+        payload = dict(task.get("payload") or {})
+        if ext in {".jpg", ".jpeg", ".png", ".webp", ".bmp"} and not payload.get("source"):
+            payload["source"] = str(dest)
+        elif ext in {".mp4", ".mov", ".mkv", ".avi", ".webm", ".m4v"} and not payload.get("target"):
+            payload["target"] = str(dest)
+        elif ext in {".jpg", ".jpeg", ".png", ".webp", ".bmp"}:
+            payload["target"] = str(dest)  # second image = target image
+        else:
+            return f"Saved {dest.name}, but face swap needs an image + a video.", task
+        task = task_queue.update_task(self.actions.work_dir, task["id"], payload=payload) or task
+        return self._faceswap_next(task), task
+
     def offline_reply(self, text: str, agent_available: bool = False) -> tuple[str, bool]:
         """Exact local commands only.
 
@@ -291,7 +359,9 @@ class DesktopState:
         message was saved as "memory", drowning real facts in chat noise.
         """
         lowered = text.lower().strip().rstrip(".!")
-
+        fs_reply, fs_handled = self.faceswap_reply(text)
+        if fs_handled:
+            return fs_reply, True
         if lowered in {"upgrade yourself", "update yourself", "upgrade jarvis",
                        "update jarvis", "self upgrade"}:
             return self_upgrade(), True
@@ -429,6 +499,11 @@ class DesktopState:
             "agent_id": t.get("kind", "local"), "status": t.get("status", ""),
             "created_at": t.get("created_at", ""), "updated_at": t.get("updated_at", t.get("created_at", "")),
             "due_at": t.get("created_at", ""), "source": "pc-queue",
+            "progress": t.get("progress", 0), "stage": t.get("stage", ""),
+            "elapsed_seconds": t.get("elapsed_seconds", 0),
+            "eta_seconds": t.get("eta_seconds", 0),
+            "remaining_seconds": t.get("remaining_seconds", 0),
+            "started_at": t.get("started_at", ""), "finished_at": t.get("finished_at", ""),
         } for t in task_queue.list_tasks(self.actions.work_dir, limit=200)]
         tasks = list(remote.get("tasks", [])) + local_tasks + reminders + [
             {
@@ -465,7 +540,7 @@ class DesktopState:
                                    str(payload.get("target", "")),
                                    str(payload.get("output", "")),
                                    self.actions.work_dir)
-            return ("done" in result.lower() or "Face swap done" in result), result, ""
+            return result.startswith("Face swap done"), result, "" if result.startswith("Face swap done") else result
         if kind == "install_face_swap":
             result = install_face_swap(self.actions.work_dir)
             return ("installed" in result.lower()), result, ""
@@ -483,6 +558,10 @@ class DesktopState:
         if getattr(self, "_task_worker_on", False):
             return
         self._task_worker_on = True
+        recovered = task_queue.recover_stale_running(self.actions.work_dir)
+        if recovered:
+            self.brain.log_chat("[jarvis restart]",
+                                f"Re-queued {recovered} interrupted task(s).", "task")
 
         def loop() -> None:
             import time
@@ -494,11 +573,27 @@ class DesktopState:
                 if task is None:
                     time.sleep(interval)
                     continue
+                stop = threading.Event()
+                def heartbeat() -> None:
+                    import time as _t
+                    started = _t.monotonic(); eta = max(30, int(task.get("eta_seconds") or 180))
+                    while not stop.wait(3):
+                        pct = min(92, 5 + int(87 * (_t.monotonic() - started) / eta))
+                        task_queue.update_progress(self.actions.work_dir, task["id"], pct,
+                                                   f"In process ({task.get('kind', 'task')})")
+                threading.Thread(target=heartbeat, daemon=True).start()
                 try:
                     ok, result, error = self.execute_queued_task(task)
                 except Exception as exc:
                     ok, result, error = False, "", str(exc)
+                finally:
+                    stop.set()
+                if not ok and not error:
+                    error = result or "Task failed without a reason."
                 task_queue.finish(self.actions.work_dir, task, ok, result, error)
+                self.brain.remember(
+                    f"Task {task['id']} ({task.get('kind')}): {task.get('prompt', '')} -> "
+                    f"{'Complete' if ok else 'Failed'}: {(result or error)[:300]}", "task")
                 self.brain.log_chat(f"[task {task['id']}] {task.get('prompt', '')}",
                                     result or error, "task")
 
@@ -625,6 +720,15 @@ class DesktopHandler(BaseHTTPRequestHandler):
             response(self, 202, task)
             return
 
+        if parsed.path == "/api/upload":
+            try:
+                reply, task = self.state.receive_upload(
+                    str(payload.get("name", "")), str(payload.get("data", "")))
+            except Exception as exc:
+                response(self, 400, {"error": f"Upload failed: {exc}"}); return
+            self.state.brain.log_chat(f"[upload] {payload.get('name', '')}", reply, "upload")
+            response(self, 200, {"response": reply, "task": task}); return
+
         if parsed.path == "/api/chat":
             text = str(payload.get("text", "")).strip()
             if not text:
@@ -632,6 +736,8 @@ class DesktopHandler(BaseHTTPRequestHandler):
                 return
 
             status = agent_status()
+            # Remember EVERY instruction, so close/reopen keeps context.
+            self.state.brain.remember(f"Zen asked: {text}", "instruction")
             local_reply, handled = self.state.offline_reply(text, agent_available=status["configured"])
             if handled:
                 self.state.brain.log_chat(text, local_reply, "offline")

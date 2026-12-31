@@ -1,37 +1,32 @@
 # JARVIS on your PC — MARK XXXIX (read this, Zen)
 
-## Your real JARVIS folder (found from shortcut Properties)
+## Your real JARVIS folder
 ```
 C:\Users\Zen See\jarvis\JARVIS.ps1
 ```
-Shortcut target:
-```
-powershell -NoExit -ExecutionPolicy Bypass -File "C:\Users\Zen See\jarvis\JARVIS.ps1"
-```
-That folder is your actual MARK XXXIX. GitHub fixes do **not** auto-download
-there — that's why he couldn't move / open a folder.
+GitHub fixes do **not** auto-download there. Run the installer once per update.
 
-## One-click update (preserves your UI)
+## One-click update
 1. GitHub → `ZENSEE1314/jarvis-railway` → green **Code** → **Download ZIP**.
 2. Open ZIP, double-click **`INSTALL_JARVIS.bat`**.
-3. It backs up `C:\Users\Zen See\jarvis`, overlays new backend code/skills
-   into that same folder, **preserves `JARVIS.ps1`, your UI, and `.env`**,
-   resets the Desktop shortcut to your exact command above, and launches.
+3. It backs up your folder (zip), keeps `.env`, memory and tasks, installs the
+   new MARK XXXIX UI + task worker (old kept as `JARVIS-old.ps1` /
+   `desktop-old.html`), resets the Desktop shortcut, and launches.
 
-## Manual copy (if installer fails)
-Copy these from the ZIP into `C:\Users\Zen See\jarvis\` (overwrite):
-- `instant_commands.py`  ← fixes "can you open the video folder…"
-- `desktop_jarvis.py`, `mark_tools.py`, `desktop_control.py`
-- `skills\` folder, `skills_loader.py`, `action_guard.py`
-- Do **not** overwrite `JARVIS.ps1`, `.env`, or your UI html.
+## Face swap (how it works now)
+1. Type: `do face swap video`
+2. Jarvis creates a task on the **left, below calendar** and asks for what's
+   missing: **face image** + **video**.
+3. Drop both files into **FILE UPLOAD** (right side). He starts automatically.
+4. Watch the task: **WAITING INPUT → QUEUED → IN PROCESS** (timing bar,
+   elapsed + ETA) **→ COMPLETE** with the output path, or **FAILED** with why.
+   If FaceFusion is not installed he says so — say `install face swap`, then
+   `install face swap confirm`.
 
-Then double-click Desktop **JARVIS** icon.
+## Memory
+Every instruction + task result is saved on the PC. Close and reopen Jarvis:
+tasks, queue and memory are still there; a task interrupted mid-run is
+queued again automatically.
 
-## Test he can move (COMMAND INPUT)
-1. `open video folder`
-2. `can you open the video folder u done previously`
-3. `move mouse to 500 400`
-4. `screenshot`
-5. `list skills`
-
-All tasks: **left side, below calendar**. No Tasks button on top.
+## Quick tests (COMMAND INPUT)
+`open video folder` · `move mouse to 500 400` · `list skills` · `task status`
