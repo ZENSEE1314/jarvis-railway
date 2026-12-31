@@ -586,11 +586,11 @@ class WorkerComplete(BaseModel):
 
 
 def worker_allowed(request: Request) -> bool:
-    expected = os.getenv("JARVIS_WORKER_TOKEN", "").strip()
+    # Fail closed: no token configured = worker endpoints off.
+    expected = os.getenv("JARVIS_WORKER_TOKEN", "").strip() or os.getenv("JARVIS_BRIDGE_TOKEN", "").strip()
     if not expected:
-        return True
-    auth = request.headers.get("authorization", "")
-    return auth == f"Bearer {expected}"
+        return False
+    return hmac.compare_digest(request.headers.get("authorization", ""), f"Bearer {expected}")
 
 
 # ---- Mobile PWA HTML ----
@@ -598,6 +598,9 @@ MOBILE_HTML = Path("mobile.html").read_text(encoding="utf-8") if Path("mobile.ht
 
 # ---- FastAPI App ----
 app = FastAPI(title="J.A.R.V.I.S.")
+# Muse <-> PC bridge: Muse queues tasks, JARVIS on Zen's PC executes them.
+import bridge_api as _bridge_api
+app.include_router(_bridge_api.make_router(brain, MEDIA_DIR))
 MEDIA_DIR.mkdir(parents=True, exist_ok=True)
 app.mount("/media", StaticFiles(directory=str(MEDIA_DIR)), name="media")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])

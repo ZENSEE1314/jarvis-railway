@@ -36,3 +36,13 @@ memory are still there; an interrupted task is queued again automatically.
 
 ## Quick tests (COMMAND INPUT)
 `open video folder` · `move mouse to 500 400` · `list skills` · `task status`
+
+## Muse bridge (Muse controls JARVIS on this PC)
+1. Generate one long random token (password manager).
+2. Railway -> jarvis-railway -> Variables: `JARVIS_BRIDGE_TOKEN` and
+   `JARVIS_WORKER_TOKEN`, both = that token. Redeploy.
+3. PC `C:\Users\Zen See\jarvis\.env`: `JARVIS_WORKER_TOKEN=` same token.
+4. Double-click `JARVIS.bat`. Console must say `Muse bridge ON`.
+5. Muse sends tasks with `muse_bridge.py send "..."` and reads
+   status/result/screenshot back. Sensitive tasks (send/pay/delete/install)
+   stop as `waiting_confirm` until Zen confirms in chat.
