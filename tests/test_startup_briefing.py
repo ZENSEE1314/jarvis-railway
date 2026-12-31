@@ -132,7 +132,7 @@ class WiringTests(unittest.TestCase):
 
     def test_ui_talks_on_open_and_respects_voice(self):
         html = (ROOT / "desktop.html").read_text(encoding="utf-8")
-        self.assertIn("setTimeout(startupBriefing,1500);", html)
+        self.assertIn("startupBriefing();", html)  # immediate local greeting
         self.assertIn("fetch('/api/briefing'", html)
         self.assertIn("d.voice_on", html)
         self.assertIn("speak(t)", html)          # TTS

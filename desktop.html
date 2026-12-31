@@ -56,7 +56,7 @@ button:hover{border-color:var(--pri);color:var(--pri)}
 .mic.off{border-color:var(--border);color:var(--dim)}
 .full{width:100%;margin-top:8px;letter-spacing:3px}
 .statusline{font-size:10px;color:var(--dim);letter-spacing:2px;margin-top:6px}
-.drawer{position:fixed;top:0;right:0;width:min(480px,94vw);height:100vh;background:#010d16;border-left:1px solid var(--pri);z-index:50;transform:translateX(105%);transition:transform .25s;overflow:auto;padding:16px;box-shadow:-12px 0 40px rgba(0,0,0,.7)}
+.drawer{position:fixed;top:0;right:0;width:min(480px,94vw);height:100vh;background:#010d16;border-left:1px solid var(--pri);z-index:10001;transform:translateX(105%);transition:transform .25s;overflow:auto;padding:16px;box-shadow:-12px 0 40px rgba(0,0,0,.7)}
 .drawer.open{transform:none}.drawer h2{color:var(--pri);letter-spacing:3px;font-size:15px;margin:2px 0 14px}
 .drawer .close{float:right}.row{border:1px solid #10384e;padding:10px;margin-bottom:8px;background:#000d12}
 .row b{color:var(--white);font-size:13px}.row span{display:block;color:var(--dim);font-size:11px;margin-top:3px;line-height:1.45}
@@ -100,7 +100,7 @@ button:hover{border-color:var(--pri);color:var(--pri)}
 
   <main class="center">
     <canvas id="orb"></canvas>
-    <div class="listening" id="listenstate">● LISTENING</div>
+    <div class="listening" id="listenstate">○ STANDBY</div>
   </main>
 
   <aside class="right">
@@ -117,7 +117,7 @@ button:hover{border-color:var(--pri);color:var(--pri)}
         <input id="input" placeholder="Type a command or question…  e.g. open video folder">
         <button onclick="send()">▶</button>
       </div>
-      <button class="mic" id="micbtn" onclick="toggleMic()">🎙 MICROPHONE ACTIVE</button>
+      <button class="mic off" id="micbtn" onclick="toggleMic()">🎙 MICROPHONE OFF — TAP TO TALK</button>
       <button class="full" onclick="document.documentElement.requestFullscreen()">⛶ FULLSCREEN</button>
     </div>
   </aside>
@@ -126,7 +126,7 @@ button:hover{border-color:var(--pri);color:var(--pri)}
 <script>
 const $=id=>document.getElementById(id);
 const activity=$('activity'),input=$('input');
-let dashboard=null,lastReply='',attachment=null,micOn=true,recognition=null;
+let dashboard=null,lastReply='',attachment=null,micOn=false,recognition=null,micFails=0,micTimer=null;
 const esc=v=>String(v||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt=v=>{if(!v)return'';const d=new Date(v);return isNaN(d)?v:d.toLocaleString();};
 
@@ -348,19 +348,30 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape')closePanel();});
 
 function speak(text){if(!voiceOn)return;try{fetch('/api/speak',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:String(text).slice(0,600)})});}catch(e){}}
 function toggleFloat(){if(window.pywebview&&window.pywebview.api){window.pywebview.api.toggle_float();}else{alert('Float works in the JARVIS PC app window.');}}
-function toggleMic(){micOn=!micOn;
-  $('micbtn').textContent=micOn?'🎙 MICROPHONE ACTIVE':'🎙 MICROPHONE OFF';
+function setMicUi(){$('micbtn').textContent=micOn?'🎙 MICROPHONE ACTIVE':'🎙 MICROPHONE OFF — TAP TO TALK';
   $('micbtn').classList.toggle('off',!micOn);
-  $('listenstate').textContent=micOn?'● LISTENING':'○ STANDBY';
-  if(micOn)startMic();else if(recognition)recognition.stop();}
-function startMic(){const Rec=window.SpeechRecognition||window.webkitSpeechRecognition;
-  if(!Rec){$('micbtn').textContent='🎙 MIC NEEDS CHROME/EDGE';return;}
+  $('listenstate').textContent=micOn?'● LISTENING':'○ STANDBY';}
+function toggleMic(){micOn=!micOn;micFails=0;clearTimeout(micTimer);setMicUi();
+  if(micOn)startMic();else if(recognition)try{recognition.stop();}catch(e){}}
+/* Mic is OPT-IN (tap the button). Auto-starting SpeechRecognition in
+   WebView2 error-loops and freezes the window, so: no autostart, and
+   restarts back off 2s/4s/8s/16s/30s, then the mic turns itself off. */
+function startMic(){if(!micOn)return;
+  const Rec=window.SpeechRecognition||window.webkitSpeechRecognition;
+  if(!Rec){micOn=false;$('micbtn').textContent='🎙 MIC NOT AVAILABLE IN THIS WINDOW — TYPE INSTEAD';
+    $('micbtn').classList.add('off');$('listenstate').textContent='○ STANDBY';return;}
   recognition=new Rec();recognition.lang='en-US';recognition.continuous=false;
-  recognition.onresult=e=>{const heard=e.results[0][0].transcript.trim();
+  recognition.onresult=e=>{micFails=0;const heard=e.results[0][0].transcript.trim();
     const m=heard.match(/\bjarvis\b[\s,.:;-]*(.*)$/i);
     if(m&&m[1].trim())sendText(m[1].trim());};
-  recognition.onend=()=>{if(micOn)setTimeout(startMic,600);};
-  try{recognition.start();}catch(e){}}
+  recognition.onerror=()=>{micFails++;};
+  recognition.onend=()=>{if(!micOn)return;
+    if(micFails>=5){micOn=false;setMicUi();
+      addLog('jarvis','Microphone stopped after repeated errors, sir. Tap MICROPHONE to try again, or type your command.');
+      return;}
+    micTimer=setTimeout(startMic,Math.min(30000,2000*Math.pow(2,micFails)));};
+  try{recognition.start();}catch(e){micFails++;
+    micTimer=setTimeout(startMic,Math.min(30000,2000*Math.pow(2,micFails)));}}
 
 const drop=$('drop'),fileInput=$('fileInput');
 drop.onclick=()=>fileInput.click();
@@ -380,11 +391,17 @@ function handleFile(f){if(!f)return;$('filestate').textContent='Uploading: '+f.n
   r.readAsDataURL(f);}
 
 /* Orange orbital core, MARK XXXIX style */
-(function orb(){const c=$('orb'),ctx=c.getContext('2d');let t=0;
-  function size(){const d=Math.min(devicePixelRatio||1,1);c.width=c.clientWidth*d;c.height=c.clientHeight*d;}
-  size();addEventListener('resize',size);
+(function orb(){const c=$('orb'),ctx=c.getContext('2d');let t=0,resizing=false,resizeTimer=null;
+  function size(){const w=c.clientWidth,h=c.clientHeight;
+    if(w&&h&&(c.width!==w||c.height!==h)){c.width=w;c.height=h;}}
+  size();
+  /* Dragging/resizing the window fires resize continuously; resetting
+     canvas size on every event froze the window. Pause the orb and
+     resize once, 250ms after the drag settles. */
+  addEventListener('resize',()=>{resizing=true;clearTimeout(resizeTimer);
+    resizeTimer=setTimeout(()=>{size();resizing=false;},250);});
   const nodes=Array.from({length:36},(_,i)=>({a:i/36*Math.PI*2,r:.18+((i*37)%60)/100,s:.002+((i*13)%10)/4000}));
-  let last=0;(function frame(now){requestAnimationFrame(frame);if(document.hidden||now-last<50)return;last=now;t+=.02;const W=c.width,H=c.height,cx=W/2,cy=H/2,R=Math.min(W,H)*.42;
+  let last=0;(function frame(now){requestAnimationFrame(frame);if(document.hidden||resizing||now-last<80)return;last=now;t+=.02;const W=c.width,H=c.height,cx=W/2,cy=H/2,R=Math.min(W,H)*.42;
     ctx.clearRect(0,0,W,H);
     ctx.strokeStyle='rgba(25,200,245,.25)';ctx.lineWidth=1;
     [.45,.72,1].forEach(k=>{ctx.beginPath();ctx.arc(cx,cy,R*k,0,7);ctx.stroke();});
@@ -405,7 +422,11 @@ async function startupBriefing(){
   if(briefingDone)return;briefingDone=true;
   try{voiceOn=localStorage.getItem('jarvisVoice')!=='off';}catch(e){}
   const line=addLog('jarvis','Jarvis online\u2026');
-  const show=t=>{line.innerHTML='<span class="jarvis">Jarvis: '+esc(t)+'</span>';lastReply=t;speak(t);};
+  const show=(t,say=true)=>{line.innerHTML='<span class="jarvis">Jarvis: '+esc(t)+'</span>';lastReply=t;if(say)speak(t);};
+  /* Greet instantly from local time — never wait on the briefing fetch. */
+  const bh=Number(new Intl.DateTimeFormat('en-GB',{hour:'numeric',hour12:false,timeZone:'Asia/Jakarta'}).format(new Date()));
+  const bg=bh>=5&&bh<12?'Good morning':bh>=12&&bh<18?'Good afternoon':'Good evening';
+  show('Jarvis online. '+bg+', sir. Loading your briefing\u2026');
   try{
     const ctl=new AbortController();const timer=setTimeout(()=>ctl.abort(),9000);
     const d=await(await fetch('/api/briefing',{signal:ctl.signal})).json();
@@ -413,41 +434,59 @@ async function startupBriefing(){
     if(typeof d.voice_on==='boolean'){voiceOn=d.voice_on;
       try{localStorage.setItem('jarvisVoice',voiceOn?'on':'off');}catch(e){}}
     if(d.email&&d.email.unread){const b=$('mailbadge');b.textContent=d.email.unread;b.style.display='';}
-    show(d.text||'Jarvis online. What can I do for you today, sir?');
+    show(d.text||'What can I do for you today, sir?',false);
+    setTimeout(()=>speak(d.text||'What can I do for you today, sir?'),2500);
   }catch(e){
-    const h=Number(new Intl.DateTimeFormat('en-GB',{hour:'numeric',hour12:false,timeZone:'Asia/Jakarta'}).format(new Date()));
-    const g=h>=5&&h<12?'Good morning':h>=12&&h<18?'Good afternoon':'Good evening';
-    show('Jarvis online. '+g+', sir. I could not load your briefing right now. What can I do for you today, sir?');
+    show('I could not load your briefing right now, sir. What can I do for you today?',false);
   }
 }
-setTimeout(startupBriefing,1500);
+startupBriefing();  // immediate greeting; briefing fills in async
 loadHealth();loadDashboard();loadSystem();
 setInterval(loadDashboard,6000);setInterval(loadHealth,30000);setInterval(loadSystem,10000);
-setTimeout(startMic,4000);
+/* mic opt-in only: tap MICROPHONE (autostart froze WebView2) */
 
 /* Muse bridge pairing: QR + code overlay while this PC is unpaired.
    QR encodes only the server /pair URL with the short code, never a token. */
 (function bridgePairing(){
+  /* Non-blocking card, bottom-right. The old full-screen overlay sat
+     above everything (z-index 9999) and swallowed every click —
+     Connectors looked dead while unpaired. Wrapper ignores clicks;
+     only the card itself is clickable, and it can be dismissed.
+     The drawer (z-index 10001) always opens above this card. */
   const box=document.createElement('div');
   box.id='bridgePairing';
-  box.style.cssText='position:fixed;inset:0;z-index:9999;display:none;place-items:center;'
-    +'background:rgba(4,8,18,.88);font-family:system-ui,sans-serif';
-  box.innerHTML='<div style="background:#0d1526;border:1px solid #1e3a5f;border-radius:18px;'
-    +'padding:26px;width:min(92vw,400px);text-align:center;color:#e8f2ff">'
-    +'<h2 style="margin:0 0 6px;font-size:21px">Connect Muse to this PC</h2>'
-    +'<p style="color:#9db8d8;line-height:1.5;margin:0 0 14px">Scan with your phone, '
-    +'check the code matches, approve with your admin token. No token to type here.</p>'
-    +'<img id="bpQr" alt="Pairing QR code" style="width:230px;height:230px;background:#fff;'
+  box.style.cssText='position:fixed;right:14px;bottom:14px;z-index:9000;display:none;'
+    +'pointer-events:none;font-family:system-ui,sans-serif';
+  box.innerHTML='<div style="pointer-events:auto;background:#0d1526;border:1px solid #1e3a5f;'
+    +'border-radius:18px;padding:18px;width:min(92vw,330px);text-align:center;color:#e8f2ff;'
+    +'box-shadow:0 12px 40px rgba(0,0,0,.7)">'
+    +'<button id="bpClose" style="float:right;background:none;border:1px solid #1e3a5f;'
+    +'color:#9db8d8;border-radius:8px;padding:4px 10px;cursor:pointer">Later \u2715</button>'
+    +'<h2 style="margin:0 0 6px;font-size:18px">Connect Muse to this PC</h2>'
+    +'<p style="color:#9db8d8;line-height:1.5;margin:0 0 12px;font-size:13px">Scan with your phone, '
+    +'check the code matches, approve with your admin token. Jarvis works without this.</p>'
+    +'<img id="bpQr" alt="Pairing QR code" style="width:190px;height:190px;background:#fff;'
     +'border-radius:12px;padding:8px;box-sizing:border-box">'
-    +'<div id="bpCode" style="font-size:30px;font-weight:800;letter-spacing:4px;margin:14px 0 4px"></div>'
-    +'<div id="bpUrl" style="color:#9db8d8;font-size:13px;word-break:break-all"></div>'
-    +'<div id="bpMsg" style="color:#ffb84d;margin-top:10px;min-height:20px"></div></div>';
+    +'<div id="bpCode" style="font-size:26px;font-weight:800;letter-spacing:4px;margin:10px 0 4px"></div>'
+    +'<div id="bpUrl" style="color:#9db8d8;font-size:12px;word-break:break-all"></div>'
+    +'<div id="bpMsg" style="color:#ffb84d;margin-top:8px;min-height:18px;font-size:13px"></div></div>';
   document.body.appendChild(box);
+  const chip=document.createElement('button');
+  chip.id='bpChip';chip.textContent='Pair Muse';
+  chip.style.cssText='position:fixed;left:14px;bottom:14px;z-index:9000;display:none;'
+    +'background:#0d1526;border:1px solid #1e3a5f;color:#9db8d8;border-radius:999px;'
+    +'padding:8px 16px;cursor:pointer;font-family:system-ui,sans-serif';
+  document.body.appendChild(chip);
+  let dismissed=false;
+  document.getElementById('bpClose').onclick=()=>{dismissed=true;
+    box.style.display='none';chip.style.display='block';};
+  chip.onclick=()=>{dismissed=false;chip.style.display='none';check();};
   async function check(){
     try{
       const st=await (await fetch('/api/bridge/pairing')).json();
-      if(st.status==='paired'){box.style.display='none';return;}
-      box.style.display='grid';
+      if(st.status==='paired'){box.style.display='none';chip.style.display='none';return;}
+      if(dismissed){box.style.display='none';chip.style.display='block';return;}
+      box.style.display='block';
       const qr=document.getElementById('bpQr');
       if(st.qr){qr.src=st.qr;qr.style.display='inline-block';}else{qr.style.display='none';}
       document.getElementById('bpCode').textContent=st.user_code||'....-....';

@@ -190,6 +190,25 @@ def ensure_native_window() -> None:
             print(f"pywebview install failed ({exc}); JARVIS will retry on launch.")
 
 
+# Watchdog: restart ONLY a truly hung Jarvis. Old rule (heartbeat
+# >45s stale after 60s) fired on slow starts and while Zen dragged /
+# resized the window, so Jarvis closed and reopened by itself.
+WATCHDOG_GRACE_SECONDS = 300    # never judge the first 5 minutes
+WATCHDOG_STALE_SECONDS = 180    # heartbeat must be 3+ minutes old
+WATCHDOG_SUSTAINED_SECONDS = 60  # ...continuously, before restarting
+
+
+def watchdog_decision(started: float, now: float, heartbeat_age: float,
+                      stale_since: float | None) -> tuple[bool, float | None]:
+    """(restart?, new stale_since). Pure, so it is unit-testable."""
+    if now - started < WATCHDOG_GRACE_SECONDS:
+        return False, None
+    if heartbeat_age <= WATCHDOG_STALE_SECONDS:
+        return False, None
+    since = stale_since if stale_since is not None else now
+    return (now - since >= WATCHDOG_SUSTAINED_SECONDS), since
+
+
 def launch(install: Path) -> int:
     env = dict(os.environ)
     env.setdefault("JARVIS_SERVER_URL", SERVER_URL)
@@ -214,8 +233,11 @@ def launch(install: Path) -> int:
                 time.sleep(5)
                 try: age = time.time() - float(hb.read_text())
                 except Exception: age = time.time() - started
-                if age > 45 and time.time() - started > 60:
-                    print("JARVIS not responding - watchdog restarting...")
+                restart, stale_since = watchdog_decision(
+                    started, time.time(), age, stale_since)
+                if restart:
+                    print("JARVIS not responding for minutes - "
+                          "watchdog restarting...")
                     proc.kill(); break
             else:
                 return proc.returncode or 0

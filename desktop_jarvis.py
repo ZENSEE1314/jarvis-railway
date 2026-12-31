@@ -1075,8 +1075,12 @@ class DesktopHandler(BaseHTTPRequestHandler):
                 response(self, 404, {"error": "Unknown connector"})
             return
         if parsed.path == "/api/speak":
-            self.state.actions.say(str(payload.get("text", "")))
-            response(self, 200, {"ok": True})
+            # Async: TTS spawns PowerShell; never hold the request (or
+            # the UI thread behind it) while it starts.
+            threading.Thread(target=self.state.actions.say,
+                             args=(str(payload.get("text", "")),),
+                             daemon=True).start()
+            response(self, 202, {"ok": True, "queued": True})
             return
 
         if parsed.path == "/api/poll/start":
@@ -1113,6 +1117,7 @@ def main() -> int:
                         help="old mode: open in browser tab instead of PC app window")
     parser.add_argument("--speak", action=argparse.BooleanOptionalAction, default=True)
     args = parser.parse_args()
+    start_heartbeat()  # before any slow startup work: watchdog food
 
     # Expand %USERPROFILE% / ~ that env.example-style values may contain.
     work_dir = Path(os.path.expandvars(os.path.expanduser(args.work_dir)))
@@ -1219,6 +1224,36 @@ class _WindowApi:
         return self.small
 
 
+_heartbeat_on = False
+
+
+def start_heartbeat() -> None:
+    """Write .jarvis-heartbeat from PROCESS START, not window-open.
+
+    The watchdog in jarvis_setup.py used to kill/restart Jarvis when
+    the file was >45s stale — but the heartbeat only started inside
+    run_native_window, after imports, server, bridge and connector
+    warm-up, so a slow start (or a busy drag) looked like a hang and
+    the window closed and reopened by itself.
+    """
+    global _heartbeat_on
+    if _heartbeat_on:
+        return
+    _heartbeat_on = True
+
+    def _beat() -> None:
+        import time as _t
+        f = Path(__file__).resolve().parent / ".jarvis-heartbeat"
+        while True:
+            try:
+                f.write_text(str(_t.time()))
+            except OSError:
+                pass
+            _t.sleep(5)
+
+    threading.Thread(target=_beat, daemon=True).start()
+
+
 def run_native_window(server, url: str) -> int:
     """Native PC app window (WebView2 on Windows), like before.
 
@@ -1241,18 +1276,11 @@ def run_native_window(server, url: str) -> int:
             server.shutdown()
             return 1
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    def _heartbeat():
-        import time as _t
-        f=Path(__file__).resolve().parent/".jarvis-heartbeat"
-        while True:
-            try: f.write_text(str(_t.time()))
-            except OSError: pass
-            _t.sleep(5)
-    threading.Thread(target=_heartbeat, daemon=True).start()
+    start_heartbeat()  # already running since main(); idempotent
     api = _WindowApi()
     api.window = webview.create_window(
         "J.A.R.V.I.S - MARK XXXIX", url, js_api=api,
-        width=1400, height=900, min_size=(900, 600),
+        width=1400, height=900, min_size=(1024, 640), resizable=True,
         background_color="#020812")
     try:
         webview.start()
