@@ -8,8 +8,9 @@ rem Run from a temp copy so an update can safely replace JARVIS.bat itself.
 if not defined JARVIS_BAT_TMP (
   set "JARVIS_BAT_TMP=1"
   set "JARVIS_BAT_DIR=%~dp0"
-  copy /y "%~f0" "%TEMP%\JARVIS-launch.bat" >nul
-  call "%TEMP%\JARVIS-launch.bat" %*
+  set "JARVIS_BAT_TMPFILE=%TEMP%\JARVIS-launch-%RANDOM%%RANDOM%.bat"
+  copy /y "%~f0" "%JARVIS_BAT_TMPFILE%" >nul
+  call "%JARVIS_BAT_TMPFILE%" %*
   exit /b %ERRORLEVEL%
 )
 cd /d "%JARVIS_BAT_DIR%"

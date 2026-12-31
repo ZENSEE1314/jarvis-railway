@@ -32,6 +32,7 @@ import startup_briefing
 import oauth_login
 import integrations
 from settings_store import Settings
+from single_instance import SingleInstance, focus_existing_window
 from next_step import IMAGE_EXTS, VIDEO_EXTS, is_action, is_followup, queued_reply, upload_options
 
 ENV_FILE = load_env()  # .env next to this file / cwd; real env vars win
@@ -1117,6 +1118,14 @@ def main() -> int:
                         help="old mode: open in browser tab instead of PC app window")
     parser.add_argument("--speak", action=argparse.BooleanOptionalAction, default=True)
     args = parser.parse_args()
+    # ONE desktop app only, even if launched directly (not via JARVIS.bat):
+    # a duplicate would double the task worker, WhatsApp and bridge pollers.
+    global _instance_guard
+    _instance_guard = SingleInstance("JARVIS-desktop")
+    if not _instance_guard.acquired:
+        focus_existing_window()
+        print("JARVIS is already open - bringing that window to front.")
+        return 0
     start_heartbeat()  # before any slow startup work: watchdog food
 
     # Expand %USERPROFILE% / ~ that env.example-style values may contain.
@@ -1225,6 +1234,7 @@ class _WindowApi:
 
 
 _heartbeat_on = False
+_instance_guard: SingleInstance | None = None  # held for process lifetime
 
 
 def start_heartbeat() -> None:

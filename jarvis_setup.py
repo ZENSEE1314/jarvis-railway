@@ -26,6 +26,8 @@ import zipfile
 from datetime import datetime
 from pathlib import Path
 
+from single_instance import SingleInstance, focus_existing_window
+
 ZIP_URL = "https://codeload.github.com/ZENSEE1314/jarvis-railway/zip/refs/heads/main"
 SERVER_URL = "https://jarvis-railway-production-42ff.up.railway.app"
 
@@ -209,6 +211,26 @@ def watchdog_decision(started: float, now: float, heartbeat_age: float,
     return (now - since >= WATCHDOG_SUSTAINED_SECONDS), since
 
 
+def kill_tree(proc: subprocess.Popen) -> None:
+    """Kill JARVIS *and* its children (WebView2 etc).
+
+    proc.kill() alone left orphan window processes alive, so every
+    watchdog restart stacked another window on Zen's screen.
+    """
+    if os.name == "nt":
+        try:
+            subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                           capture_output=True, timeout=15)
+        except (OSError, subprocess.SubprocessError):
+            pass
+    if proc.poll() is None:
+        proc.kill()
+    try:
+        proc.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        pass
+
+
 def launch(install: Path) -> int:
     env = dict(os.environ)
     env.setdefault("JARVIS_SERVER_URL", SERVER_URL)
@@ -238,7 +260,7 @@ def launch(install: Path) -> int:
                 if restart:
                     print("JARVIS not responding for minutes - "
                           "watchdog restarting...")
-                    proc.kill(); break
+                    kill_tree(proc); break
             else:
                 return proc.returncode or 0
         return 1
@@ -258,6 +280,16 @@ def main(argv: list[str] | None = None) -> int:
                         help="skip download, just clean + launch")
     parser.add_argument("--skip-backup", action="store_true")
     args = parser.parse_args(argv)
+
+    # ONE launcher/watchdog only. Every extra JARVIS.bat click used to
+    # spawn its own setup + watchdog + window ("open it open many"),
+    # and auto-update rewrote files under the running app. The lock is
+    # held for this whole process; the OS frees it on exit/kill/crash.
+    guard = SingleInstance("JARVIS-launcher")
+    if not guard.acquired:
+        focus_existing_window()
+        print("JARVIS is already open - bringing that window to front.")
+        return 0
 
     here = Path(__file__).resolve().parent
     install: Path = args.install_dir
